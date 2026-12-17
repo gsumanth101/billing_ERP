@@ -1,0 +1,23 @@
+{
+  "name": "@mobileshop/desktop",
+  "version": "1.2.0",
+  "main": "dist/main.js",
+  "description": "MobileShop ERP Desktop Shell",
+  "author": "MobileShop ERP",
+  "scripts": {
+    "dev": "tsc && electron .",
+    "build": "tsc",
+    "test": "vitest run",
+    "dist:win": "node scripts/prepare-bundle.cjs && electron-builder --win --config electron-builder.yml"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "electron": "33.4.11",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

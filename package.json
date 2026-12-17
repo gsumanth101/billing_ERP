@@ -1,0 +1,26 @@
+{
+  "name": "mobileshop-erp",
+  "version": "1.2.0",
+  "private": true,
+  "description": "MobileShop ERP - Desktop POS, Billing & Service Management System",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:backend": "npm run dev --workspace=@mobileshop/backend",
+    "dev:frontend": "npm run dev --workspace=@mobileshop/frontend",
+    "dev:desktop": "npm run dev --workspace=@mobileshop/desktop",
+    "build:shared": "npm run build --workspace=@mobileshop/shared",
+    "build:backend": "npm run build --workspace=@mobileshop/backend",
+    "build:frontend": "npm run build --workspace=@mobileshop/frontend",
+    "build:desktop": "npm run build --workspace=@mobileshop/desktop",
+    "build": "npm run build:shared && npm run build:backend && npm run build:frontend && npm run build:desktop",
+    "test:shared": "npm test --workspace=@mobileshop/shared",
+    "test:backend": "npm test --workspace=@mobileshop/backend",
+    "test:frontend": "npm test --workspace=@mobileshop/frontend",
+    "test:desktop": "npm test --workspace=@mobileshop/desktop",
+    "test": "npm run test:shared && npm run test:backend && npm run test:frontend && npm run test:desktop",
+    "package:win": "npm run build && npm run dist:win --workspace=@mobileshop/desktop"
+  }
+}

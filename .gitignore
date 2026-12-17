@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+
+# Build & TypeScript outputs
+dist/
+dist-esm/
+*.tsbuildinfo
+.vite/
+coverage/
+
+# Desktop packaging, bundled dependencies & portable PostgreSQL binaries
+apps/desktop/bundle/
+apps/desktop/release/
+apps/desktop/resources/pgsql/
+*.exe
+*.blockmap
+*.AppImage
+*.dmg
+*.deb
+
+# Runtime data, uploads, backups & logs
+apps/backend/data/
+erp-data/
+pgdata/
+uploads/
+backups/
+*.log
+*.sql
+*.dump
+
+# Environment & local secrets
+.env
+.env.local
+.env.*.local
+mobileshop-security.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
