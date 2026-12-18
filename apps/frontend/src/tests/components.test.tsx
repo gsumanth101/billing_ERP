@@ -19,6 +19,7 @@ import { StatCard } from '../components/StatCard';
 import { DataTable, DataColumn } from '../components/DataTable';
 import { CommandPalette } from '../components/CommandPalette';
 import { CameraBarcodeDialog } from '../components/CameraBarcodeDialog';
+import { InvoiceEditDialog } from '../components/InvoiceEditDialog';
 import { PosPage } from '../pages/PosPage';
 import { ToastProvider } from '../components/ToastProvider';
 import { usePosStore } from '../store/usePosStore';
@@ -199,6 +200,58 @@ describe('MobileShop ERP Frontend Components', () => {
     expect(screen.getByText('iPhone 16')).toBeInTheDocument();
   });
 
+  it('supports row selection checkboxes, bulkActions, and sticky actions in DataTable', () => {
+    interface Row {
+      id: string;
+      name: string;
+    }
+    const onDeleteBulk = vi.fn();
+    const onDeleteRow = vi.fn();
+    const cols: DataColumn<Row>[] = [
+      { id: 'name', label: 'Item', render: (r) => r.name },
+      {
+        id: 'actions',
+        label: 'Actions',
+        stickyRight: true,
+        render: (r) => (
+          <button type="button" onClick={() => onDeleteRow(r.id)}>
+            Delete {r.name}
+          </button>
+        ),
+      },
+    ];
+    const rows: Row[] = [
+      { id: 'r1', name: 'INV-001' },
+      { id: 'r2', name: 'INV-002' },
+    ];
+    const TestHarness = () => {
+      const [selected, setSelected] = React.useState<string[]>([]);
+      return (
+        <DataTable
+          rows={rows}
+          columns={cols}
+          getRowId={(r) => r.id}
+          selectable
+          selectedIds={selected}
+          onSelectionChange={setSelected}
+          bulkActions={(ids) => (
+            <button type="button" onClick={() => onDeleteBulk(ids)}>
+              Delete Selected ({ids.length})
+            </button>
+          )}
+        />
+      );
+    };
+
+    renderWithProviders(<TestHarness />);
+    fireEvent.click(screen.getByLabelText('Select row r1'));
+    expect(screen.getByText('1 row selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Delete Selected \(1\)/i }));
+    expect(onDeleteBulk).toHaveBeenCalledWith(['r1']);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete INV-002' }));
+    expect(onDeleteRow).toHaveBeenCalledWith('r2');
+  });
+
   it('renders CommandPalette quick actions and navigates on click', () => {
     const onClose = vi.fn();
     const onNavigate = vi.fn();
@@ -289,5 +342,62 @@ describe('MobileShop ERP Frontend Components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Clear All/i }));
     expect(usePosStore.getState().items).toHaveLength(0);
     expect(screen.getByText(/Full Billing Screen Ready/i)).toBeInTheDocument();
+  });
+
+  it('renders InvoiceEditDialog with prior revision history and requires edit notes before saving', () => {
+    const sampleInv = {
+      id: 'inv-1',
+      invoiceNumber: 'INV-2026-0099',
+      invoiceType: 'SALE',
+      customerId: 'cust-1',
+      customer: { id: 'cust-1', name: 'Rohan', mobile: '9988776655' },
+      isGst: true,
+      supplyType: 'INTRA_STATE',
+      taxMode: 'INCLUSIVE',
+      invoiceDiscountAmount: 0,
+      paidAmount: 500,
+      notes: 'Original note',
+      items: [
+        {
+          id: 'item-1',
+          productId: 'p1',
+          itemName: 'Fast Charger',
+          quantity: 1,
+          unitPrice: 1000,
+          discountAmount: 0,
+          gstPercent: 18,
+          serializedDeviceId: null,
+          imeiSnapshot: null,
+        },
+      ],
+      revisions: [
+        {
+          id: 'rev-1',
+          revisionNumber: 1,
+          editNotes: 'Initial price adjustment agreed',
+          previousTotal: 1100,
+          newTotal: 1000,
+          createdAt: '2026-12-18T10:00:00Z',
+          editedBy: { fullName: 'Store Admin', username: 'admin' },
+        },
+      ],
+    };
+
+    renderWithProviders(
+      <ToastProvider>
+        <InvoiceEditDialog open invoice={sampleInv} onClose={() => {}} onSaved={() => {}} />
+      </ToastProvider>
+    );
+
+    expect(screen.getByText(/Edit Invoice — INV-2026-0099/i)).toBeInTheDocument();
+    expect(screen.getByText(/Previous Revision History \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Initial price adjustment agreed')).toBeInTheDocument();
+
+    const saveBtn = screen.getByRole('button', { name: /Save Edit & Record History/i });
+    expect(saveBtn).toBeDisabled();
+
+    const notesInput = screen.getByLabelText(/Edit Reason \/ History Notes/i);
+    fireEvent.change(notesInput, { target: { value: 'Customer requested updated invoice notes' } });
+    expect(saveBtn).not.toBeDisabled();
   });
 });

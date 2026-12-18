@@ -26,6 +26,7 @@ Optional Multi-Branch Header: `x-branch-id: <BRANCH_UUID>`
 - `GET /brands`, `POST /brands`
 - `GET /units`, `POST /units`
 - `GET /products?q=&categoryId=&status=&lowStock=`
+- `DELETE /products/:id`, `POST /products/bulk-delete` — Remove single, selected, or all products cleanly (archives items linked to historical bills).
 - `GET /products/scan/:code` — Fast barcode or IMEI/serial lookup for POS.
 - `POST /products`, `PUT /products/:id`, `POST /products/bulk-price`
 - `GET /products/:id/price-history`
@@ -46,6 +47,9 @@ Optional Multi-Branch Header: `x-branch-id: <BRANCH_UUID>`
 - `POST /invoices` — Atomic POS checkout with `idempotencyKey`, GST calculation, stock deduction, IMEI marking, and split/partial/due payments.
 - `POST /invoices/:id/payments` — Record partial or remaining balance payments against due invoices.
 - `POST /invoices/:id/cancel` — Cancel finalized invoice and restore stock/IMEIs (`invoices:cancel`).
+- `GET /invoices/:id`, `GET /invoices/:id/revisions` — Inspect invoice details and revision edit history with notes.
+- `PUT /invoices/:id` — Edit a finalized invoice (items, quantities, prices, customer, tax mode, discount, notes) with mandatory `editNotes`, preserving before/after snapshots in `InvoiceRevision` and reconciling stock/IMEIs atomically.
+- `DELETE /invoices/:id`, `POST /invoices/bulk-delete` — Delete single, selected, or all invoices cleanly and restore finalized stock/IMEIs (`invoices:cancel`).
 - `POST /invoices/:id/return` — Issue sales return / credit note and restore stock/IMEIs (`sales:return`).
 - `GET /invoices/:id/pdf?paper=58mm|80mm|A4` — Generate thermal or A4 PDF invoice.
 - `GET /held-bills`, `POST /held-bills`, `DELETE /held-bills/:id`

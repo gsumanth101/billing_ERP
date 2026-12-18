@@ -9,7 +9,9 @@ import {
   addInvoicePayment,
   cancelInvoice,
   createSaleInvoice,
+  deleteInvoices,
   processSalesReturn,
+  updateInvoice,
 } from '../services/invoiceService';
 import { generateInvoicePdfBuffer } from '../services/pdfService';
 import { sendInvoiceEmail } from '../services/emailService';
@@ -18,6 +20,18 @@ import { toNumber } from '../db/prisma';
 
 const router = Router();
 router.use(authenticate);
+
+const invoiceLineItemSchema = z.object({
+  productId: z.string().optional().nullable(),
+  itemName: z.string().optional(),
+  hsnSacCode: z.string().optional().nullable(),
+  quantity: z.number().int().positive(),
+  unitPrice: z.number().min(0).optional(),
+  discountPercent: z.number().min(0).max(100).optional(),
+  discountAmount: z.number().min(0).optional(),
+  gstPercent: z.number().min(0).max(28).optional(),
+  serializedDeviceId: z.string().optional().nullable(),
+});
 
 const createInvoiceSchema = z.object({
   idempotencyKey: z.string().optional(),
@@ -36,21 +50,7 @@ const createInvoiceSchema = z.object({
   taxMode: z.enum(['EXCLUSIVE', 'INCLUSIVE']).optional(),
   invoiceDiscountAmount: z.number().min(0).optional(),
   invoiceDiscountPercent: z.number().min(0).max(100).optional(),
-  items: z
-    .array(
-      z.object({
-        productId: z.string().optional().nullable(),
-        itemName: z.string().optional(),
-        hsnSacCode: z.string().optional().nullable(),
-        quantity: z.number().int().positive(),
-        unitPrice: z.number().min(0).optional(),
-        discountPercent: z.number().min(0).max(100).optional(),
-        discountAmount: z.number().min(0).optional(),
-        gstPercent: z.number().min(0).max(28).optional(),
-        serializedDeviceId: z.string().optional().nullable(),
-      })
-    )
-    .min(1),
+  items: z.array(invoiceLineItemSchema).min(1),
   payments: z
     .array(
       z.object({
@@ -63,6 +63,19 @@ const createInvoiceSchema = z.object({
     .optional(),
   notes: z.string().optional().nullable(),
   terms: z.string().optional().nullable(),
+});
+
+const updateInvoiceSchema = z.object({
+  customerId: z.string().optional(),
+  isGst: z.boolean().optional(),
+  supplyType: z.enum(['INTRA_STATE', 'INTER_STATE', 'NON_GST']).optional(),
+  taxMode: z.enum(['EXCLUSIVE', 'INCLUSIVE']).optional(),
+  invoiceDiscountAmount: z.number().min(0).optional(),
+  invoiceDiscountPercent: z.number().min(0).max(100).optional(),
+  items: z.array(invoiceLineItemSchema).min(1),
+  notes: z.string().optional().nullable(),
+  terms: z.string().optional().nullable(),
+  editNotes: z.string().trim().min(3, 'Edit notes must be at least 3 characters.'),
 });
 
 router.get('/invoices', requirePermission([PERMISSIONS.INVOICES_VIEW, PERMISSIONS.SALES_VIEW]), async (req, res, next) => {
@@ -105,6 +118,10 @@ router.get('/invoices', requirePermission([PERMISSIONS.INVOICES_VIEW, PERMISSION
         user: { select: { id: true, fullName: true } },
         items: true,
         payments: true,
+        revisions: {
+          include: { editedBy: { select: { id: true, fullName: true, username: true } } },
+          orderBy: { revisionNumber: 'desc' },
+        },
       },
       orderBy: { createdAt: 'desc' },
       take: 250,
@@ -182,6 +199,10 @@ router.get('/invoices/:id', requirePermission([PERMISSIONS.INVOICES_VIEW, PERMIS
         items: { include: { product: true, serializedDevice: true } },
         payments: { orderBy: { paymentDate: 'asc' } },
         user: { select: { id: true, fullName: true, username: true } },
+        revisions: {
+          include: { editedBy: { select: { id: true, fullName: true, username: true } } },
+          orderBy: { revisionNumber: 'desc' },
+        },
         repairJob: true,
       },
     });
@@ -191,6 +212,33 @@ router.get('/invoices/:id', requirePermission([PERMISSIONS.INVOICES_VIEW, PERMIS
     next(err);
   }
 });
+
+router.get('/invoices/:id/revisions', requirePermission([PERMISSIONS.INVOICES_VIEW, PERMISSIONS.SALES_VIEW]), async (req, res, next) => {
+  try {
+    const revisions = await prisma.invoiceRevision.findMany({
+      where: { invoiceId: String(req.params.id) },
+      include: { editedBy: { select: { id: true, fullName: true, username: true } } },
+      orderBy: { revisionNumber: 'desc' },
+    });
+    res.json({ success: true, data: revisions });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put(
+  '/invoices/:id',
+  requirePermission([PERMISSIONS.INVOICES_CANCEL, PERMISSIONS.SALES_RETURN]),
+  validateBody(updateInvoiceSchema),
+  async (req, res, next) => {
+    try {
+      const updated = await updateInvoice(String(req.params.id), req.body, req.user!);
+      res.json({ success: true, data: updated, message: 'Invoice updated and revision saved.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 router.post(
   '/invoices',
@@ -239,6 +287,46 @@ router.post(
     try {
       const invoice = await cancelInvoice(String(req.params.id), req.body.reason, req.user!);
       res.json({ success: true, data: invoice });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete(
+  '/invoices/:id',
+  requirePermission(PERMISSIONS.INVOICES_CANCEL),
+  async (req, res, next) => {
+    try {
+      const result = await deleteInvoices({ ids: [String(req.params.id)] }, req.user!);
+      if (result.deletedCount === 0) throw new AppError('Invoice not found.', 404, 'INVOICE_NOT_FOUND');
+      res.json({ success: true, data: result, message: 'Invoice removed successfully.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/invoices/bulk-delete',
+  requirePermission(PERMISSIONS.INVOICES_CANCEL),
+  validateBody(
+    z.object({
+      ids: z.array(z.string()).optional(),
+      deleteAll: z.boolean().optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      if (!req.body.deleteAll && (!req.body.ids || req.body.ids.length === 0)) {
+        throw new AppError('Select at least one invoice to remove.', 400, 'NO_SELECTION');
+      }
+      const result = await deleteInvoices(req.body, req.user!);
+      res.json({
+        success: true,
+        data: result,
+        message: `Removed ${result.deletedCount} invoice(s).`,
+      });
     } catch (err) {
       next(err);
     }

@@ -22,12 +22,14 @@ import {
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CreditCard, Eye, Mail, RotateCcw } from 'lucide-react';
+import { Ban, CreditCard, Eye, History, Mail, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import { hasPermission, PERMISSIONS } from '@mobileshop/shared';
 import { apiClient, getApiBaseUrl } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { useToast } from '../components/ToastProvider';
 import { InvoicePreviewDialog } from '../components/InvoicePreviewDialog';
+import { InvoiceEditDialog } from '../components/InvoiceEditDialog';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { NumberField } from '../components/NumberField';
 import { PageHeader } from '../components/PageHeader';
 import { DataColumn, DataTable } from '../components/DataTable';
@@ -47,6 +49,7 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
   const [endDate, setEndDate] = useState('');
 
   const [drawerInvoice, setDrawerInvoice] = useState<any | null>(null);
+  const [editInvoiceObj, setEditInvoiceObj] = useState<any | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<any | null>(null);
   const [payDialogInvoice, setPayDialogInvoice] = useState<any | null>(null);
   const [payForm, setPayForm] = useState({ amount: 0, paymentMethod: 'CASH', referenceNo: '' });
@@ -56,6 +59,8 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
   const [returnReason, setReturnReason] = useState('');
   const [emailInvoiceObj, setEmailInvoiceObj] = useState<any | null>(null);
   const [emailTo, setEmailTo] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleteDialog, setDeleteDialog] = useState<{ mode: 'single' | 'selected' | 'all'; invoice?: any } | null>(null);
 
   const { data: invoices = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['invoices', branchId, q, paymentStatus, startDate, endDate, mode],
@@ -78,6 +83,7 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
       },
       escape: () => {
         setDrawerInvoice(null);
+        setEditInvoiceObj(null);
         setPreviewInvoice(null);
         setPayDialogInvoice(null);
         setCancelInvoiceObj(null);
@@ -147,8 +153,31 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
     onError: (err: any) => showToast(err.message, 'error'),
   });
 
+  const deleteInvoicesMutation = useMutation({
+    mutationFn: async (target: { mode: 'single' | 'selected' | 'all'; invoice?: any }) => {
+      if (target.mode === 'single' && target.invoice) {
+        return (await apiClient.delete(`/invoices/${target.invoice.id}`)).data;
+      }
+      if (target.mode === 'all') {
+        return (await apiClient.post('/invoices/bulk-delete', { deleteAll: true })).data;
+      }
+      return (await apiClient.post('/invoices/bulk-delete', { ids: selectedIds })).data;
+    },
+    onSuccess: (res) => {
+      setDeleteDialog(null);
+      setSelectedIds([]);
+      qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['products-pos'] });
+      qc.invalidateQueries({ queryKey: ['products-list'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      showToast(res.message || 'Invoice(s) deleted cleanly.', 'success');
+    },
+    onError: (err: any) => showToast(err.message, 'error'),
+  });
+
   const canCancel = hasPermission(user?.permissions || [], PERMISSIONS.INVOICES_CANCEL);
   const canReturn = hasPermission(user?.permissions || [], PERMISSIONS.SALES_RETURN);
+  const canEdit = canCancel || canReturn;
 
   const exportSalesUrl = (fmt: 'xlsx' | 'csv') =>
     `${getApiBaseUrl()}/invoices/export?format=${fmt}&token=${encodeURIComponent(token || '')}`;
@@ -160,7 +189,23 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
       sortable: true,
       sortValue: (inv) => inv.invoiceNumber,
       exportValue: (inv) => inv.invoiceNumber,
-      render: (inv) => <Typography variant="body2" fontWeight={700}>{inv.invoiceNumber}</Typography>,
+      render: (inv) => (
+        <Stack direction="row" spacing={0.75} alignItems="center">
+          <Typography variant="body2" fontWeight={700}>{inv.invoiceNumber}</Typography>
+          {(inv.revisions?.length || 0) > 0 && (
+            <Tooltip title={`Last edit note: ${inv.revisions[0]?.editNotes || ''}`}>
+              <Chip
+                size="small"
+                color="info"
+                variant="outlined"
+                icon={<History size={12} />}
+                label={`Rev ${inv.revisions.length}`}
+                sx={{ height: 20, fontSize: '0.68rem' }}
+              />
+            </Tooltip>
+          )}
+        </Stack>
+      ),
     },
     {
       id: 'date',
@@ -259,6 +304,13 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
           <Tooltip title="Preview & Print">
             <IconButton size="small" onClick={() => setPreviewInvoice(inv)}><Eye size={16} /></IconButton>
           </Tooltip>
+          {canEdit && inv.status === 'FINALIZED' && inv.invoiceType !== 'CREDIT_NOTE' && inv.invoiceType !== 'RETURN' && (
+            <Tooltip title="Edit Invoice">
+              <IconButton size="small" color="info" onClick={() => setEditInvoiceObj(inv)}>
+                <Pencil size={16} />
+              </IconButton>
+            </Tooltip>
+          )}
           <Tooltip title="Email Invoice PDF">
             <IconButton size="small" color="primary" onClick={() => { setEmailInvoiceObj(inv); setEmailTo(inv.customer?.email || ''); }}>
               <Mail size={16} />
@@ -285,7 +337,12 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
           )}
           {canCancel && inv.status === 'FINALIZED' && (
             <Tooltip title="Cancel Invoice">
-              <IconButton size="small" color="error" onClick={() => setCancelInvoiceObj(inv)}><Ban size={16} /></IconButton>
+              <IconButton size="small" color="warning" onClick={() => setCancelInvoiceObj(inv)}><Ban size={16} /></IconButton>
+            </Tooltip>
+          )}
+          {canCancel && (
+            <Tooltip title="Delete Invoice Permanently">
+              <IconButton size="small" color="error" onClick={() => setDeleteDialog({ mode: 'single', invoice: inv })}><Trash2 size={16} /></IconButton>
             </Tooltip>
           )}
         </Stack>
@@ -298,6 +355,19 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
       <PageHeader
         title={mode === 'sales' ? 'Sales History' : 'Invoices & Billing'}
         subtitle="Inspect tax invoices, collect balance dues, process sales returns, email PDFs, and print bills"
+        actions={
+          canCancel && invoices.length > 0 ? (
+            <Button
+              size="small"
+              variant="outlined"
+              color="error"
+              startIcon={<Trash2 size={15} />}
+              onClick={() => setDeleteDialog({ mode: 'all' })}
+            >
+              Remove All ({invoices.length})
+            </Button>
+          ) : undefined
+        }
       />
 
       <DataTable
@@ -307,6 +377,20 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
         loading={isLoading}
         isError={isError}
         onRetry={() => refetch()}
+        selectable={canCancel}
+        selectedIds={selectedIds}
+        onSelectionChange={setSelectedIds}
+        bulkActions={(ids) => (
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            startIcon={<Trash2 size={14} />}
+            onClick={() => setDeleteDialog({ mode: 'selected' })}
+          >
+            Delete Selected ({ids.length})
+          </Button>
+        )}
         searchInputRef={searchRef}
         searchValue={q}
         onSearchChange={setQ}
@@ -367,6 +451,11 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
               <Button size="small" variant="outlined" startIcon={<Eye size={15} />} onClick={() => { setPreviewInvoice(drawerInvoice); setDrawerInvoice(null); }}>
                 Print / Preview PDF
               </Button>
+              {canEdit && drawerInvoice.status === 'FINALIZED' && drawerInvoice.invoiceType !== 'CREDIT_NOTE' && drawerInvoice.invoiceType !== 'RETURN' && (
+                <Button size="small" variant="outlined" color="info" startIcon={<Pencil size={15} />} onClick={() => { setEditInvoiceObj(drawerInvoice); setDrawerInvoice(null); }}>
+                  Edit Invoice
+                </Button>
+              )}
               {Number(drawerInvoice.balanceDue) > 0 && drawerInvoice.status === 'FINALIZED' && (
                 <Button
                   size="small"
@@ -418,6 +507,62 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
                 ))}
               </TableBody>
             </Table>
+            {drawerInvoice.notes && (
+              <>
+                <Divider />
+                <Box>
+                  <Typography variant="subtitle2" gutterBottom>Invoice Notes</Typography>
+                  <Typography variant="body2" color="text.secondary">{drawerInvoice.notes}</Typography>
+                </Box>
+              </>
+            )}
+            <Divider />
+            <Box>
+              <Stack direction="row" spacing={1} alignItems="center" mb={1}>
+                <History size={16} />
+                <Typography variant="subtitle2">
+                  Edit History &amp; Notes ({drawerInvoice.revisions?.length || 0})
+                </Typography>
+              </Stack>
+              {(drawerInvoice.revisions || []).length === 0 ? (
+                <Typography variant="caption" color="text.secondary">
+                  No edits recorded since initial billing.
+                </Typography>
+              ) : (
+                <Stack spacing={1}>
+                  {drawerInvoice.revisions.map((rev: any) => (
+                    <Box
+                      key={rev.id}
+                      sx={{
+                        p: 1.25,
+                        borderRadius: 2,
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        bgcolor: 'action.hover',
+                      }}
+                    >
+                      <Stack direction="row" justifyContent="space-between" flexWrap="wrap" gap={0.5}>
+                        <Typography variant="caption" fontWeight={700}>
+                          Revision #{rev.revisionNumber} • {rev.editedBy?.fullName || rev.editedBy?.username || 'Staff'}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {new Date(rev.createdAt).toLocaleString('en-IN')}
+                        </Typography>
+                      </Stack>
+                      <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 500 }}>
+                        {rev.editNotes}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                        Total: {currency}{Number(rev.previousTotal).toFixed(2)} → {currency}{Number(rev.newTotal).toFixed(2)}
+                        {rev.previousSnapshot?.customerName && rev.newSnapshot?.customerName && rev.previousSnapshot.customerName !== rev.newSnapshot.customerName
+                          ? ` • Customer: ${rev.previousSnapshot.customerName} → ${rev.newSnapshot.customerName}`
+                          : ''}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+              )}
+            </Box>
           </Stack>
         )}
       </RecordDrawer>
@@ -544,6 +689,36 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
         open={Boolean(previewInvoice)}
         invoice={previewInvoice}
         onClose={() => setPreviewInvoice(null)}
+      />
+
+      <InvoiceEditDialog
+        open={Boolean(editInvoiceObj)}
+        invoice={editInvoiceObj}
+        onClose={() => setEditInvoiceObj(null)}
+        onSaved={(updated) => {
+          qc.invalidateQueries({ queryKey: ['invoices'] });
+          qc.invalidateQueries({ queryKey: ['dashboard'] });
+          qc.invalidateQueries({ queryKey: ['products-list'] });
+          qc.invalidateQueries({ queryKey: ['products-pos'] });
+          setDrawerInvoice(updated);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteDialog)}
+        title={
+          deleteDialog?.mode === 'all'
+            ? `Remove All ${invoices.length} Invoices?`
+            : deleteDialog?.mode === 'selected'
+              ? `Delete ${selectedIds.length} Selected Invoice(s)?`
+              : `Delete Invoice ${deleteDialog?.invoice?.invoiceNumber || ''}?`
+        }
+        message="This removes the selected invoice(s) and automatically restores stock & IMEI availability for any finalized sales bills."
+        confirmLabel="Delete Permanently"
+        confirmColor="error"
+        loading={deleteInvoicesMutation.isPending}
+        onConfirm={() => deleteDialog && deleteInvoicesMutation.mutate(deleteDialog)}
+        onClose={() => setDeleteDialog(null)}
       />
     </Stack>
   );

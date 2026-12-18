@@ -21,7 +21,9 @@
 - **Visual Mobile Servicing Progress Tracker (`RepairsPage`)**:
   - Added a 9-step visual `Stepper` and chronological `statusHistory` timeline inside the slide-over inspection drawer alongside spare parts consumption and final GST service billing.
 - **Advanced Tables & Personalization Preferences**:
-  - Upgraded tables across all modules with client-side/live search, sorting, column visibility toggles, bulk selection checkboxes, sticky headers, CSV/Excel export, and **Comfortable / Compact** density switching.
+  - Upgraded tables across all modules with client-side/live search, sorting, column visibility toggles, bulk selection checkboxes, sticky headers, pinned right **Actions** column (never clipped or wrapped on compact viewports), CSV/Excel export, and **Comfortable / Compact** density switching.
+  - Added per-row **Delete** (`Trash2`), multi-select **Delete Selected**, and **Remove All** actions across **Invoices & Billing** (safely restores product stock and in-stock IMEIs inside a DB transaction) and **Products** (deletes unused catalog items permanently or safely archives already-billed products), alongside **POS Cart** checkbox **Remove Selected** and **Clear All**.
+  - Added **Edit Invoice & Revision History (`PUT /api/v1/invoices/:id`)**: edit finalized invoices (customer, items, quantities, prices, GST mode, discounts, and bill notes) with mandatory **Edit Reason / History Notes**, automatically reconciling inventory & IMEIs while saving full before/after snapshots (`InvoiceRevision`, migration `20261218053000_add_invoice_revisions`) visible in both the **Edit** modal and the **Invoices** inspection drawer.
   - Added **Settings → Personalization & Preferences** (sidebar appearance frosted/solid, table density, default dashboard range, date format, widget toggles, and onboarding reset).
 - **v2.0 Analytics Reports**:
   - Added 4 new business reports: **Stock Aging Analysis** (`stock-aging`), **Service & Repair Profitability** (`service-profitability`), **Customer Purchase Insights** (`customer-insights`), and **Supplier Payment Tracking** (`supplier-payments`).

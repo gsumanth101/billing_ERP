@@ -42,6 +42,7 @@ import { useToast } from '../components/ToastProvider';
 import { NumberField } from '../components/NumberField';
 import { ImeiManagerDialog } from '../components/ImeiManagerDialog';
 import { CameraBarcodeDialog } from '../components/CameraBarcodeDialog';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageHeader } from '../components/PageHeader';
 import { DataColumn, DataTable } from '../components/DataTable';
 import { useShortcutListener } from '../utils/shortcuts';
@@ -95,6 +96,8 @@ export const ProductsPage: React.FC = () => {
   const [bulkFile, setBulkFile] = useState<File | null>(null);
   const [bulkResult, setBulkResult] = useState<any | null>(null);
   const [barcodeCamOpen, setBarcodeCamOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleteDialog, setDeleteDialog] = useState<{ mode: 'single' | 'selected' | 'all'; product?: any } | null>(null);
 
   const { data: products = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['products-list', branchId, q],
@@ -210,6 +213,27 @@ export const ProductsPage: React.FC = () => {
     onError: (err: any) => showToast(err.message, 'error'),
   });
 
+  const deleteProductsMutation = useMutation({
+    mutationFn: async (target: { mode: 'single' | 'selected' | 'all'; product?: any }) => {
+      if (target.mode === 'single' && target.product) {
+        return (await apiClient.delete(`/products/${target.product.id}`)).data;
+      }
+      if (target.mode === 'all') {
+        return (await apiClient.post('/products/bulk-delete', { deleteAll: true })).data;
+      }
+      return (await apiClient.post('/products/bulk-delete', { ids: selectedIds })).data;
+    },
+    onSuccess: (res) => {
+      setDeleteDialog(null);
+      setSelectedIds([]);
+      qc.invalidateQueries({ queryKey: ['products-list'] });
+      qc.invalidateQueries({ queryKey: ['products-pos'] });
+      qc.invalidateQueries({ queryKey: ['inventory-valuation'] });
+      showToast(res.message || 'Product(s) removed.', 'success');
+    },
+    onError: (err: any) => showToast(err.message, 'error'),
+  });
+
   const openCreate = () => {
     setEditingId(null);
     setPendingImageFile(null);
@@ -279,6 +303,7 @@ export const ProductsPage: React.FC = () => {
     `${getApiBaseUrl()}/products/export?format=${fmt}&token=${encodeURIComponent(token || '')}`;
 
   const visibleProducts = products.filter((p: any) => {
+    if (p.status === 'DISCONTINUED') return false;
     const catOk = !catFilter || p.categoryId === catFilter;
     const stockOk =
       !stockFilter ||
@@ -430,6 +455,7 @@ export const ProductsPage: React.FC = () => {
           <Tooltip title="Edit Product & Photo"><IconButton size="small" onClick={() => openEdit(p)}><Edit size={16} /></IconButton></Tooltip>
           <Tooltip title="Manage Bulk IMEIs (Add / Remove)"><IconButton size="small" color="primary" onClick={() => setImeiModalProduct(p)}><QrCode size={16} /></IconButton></Tooltip>
           <Tooltip title="Price History"><IconButton size="small" onClick={() => setHistoryProductId(p.id)}><History size={16} /></IconButton></Tooltip>
+          <Tooltip title="Delete Product"><IconButton size="small" color="error" onClick={() => setDeleteDialog({ mode: 'single', product: p })}><Trash2 size={16} /></IconButton></Tooltip>
         </Stack>
       ),
     },
@@ -442,6 +468,16 @@ export const ProductsPage: React.FC = () => {
         subtitle="Manage catalog, product photos, bulk Excel/CSV stock uploads, and bulk IMEI/serial inventory"
         actions={
           <>
+            {products.length > 0 && (
+              <Button
+                variant="outlined"
+                color="error"
+                startIcon={<Trash2 size={16} />}
+                onClick={() => setDeleteDialog({ mode: 'all' })}
+              >
+                Remove All ({products.length})
+              </Button>
+            )}
             <Button
               variant="outlined"
               color="secondary"
@@ -489,6 +525,20 @@ export const ProductsPage: React.FC = () => {
         loading={isLoading}
         isError={isError}
         onRetry={() => refetch()}
+        selectable
+        selectedIds={selectedIds}
+        onSelectionChange={setSelectedIds}
+        bulkActions={(ids) => (
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            startIcon={<Trash2 size={14} />}
+            onClick={() => setDeleteDialog({ mode: 'selected' })}
+          >
+            Delete Selected ({ids.length})
+          </Button>
+        )}
         searchInputRef={searchRef}
         searchValue={q}
         onSearchChange={setQ}
@@ -708,6 +758,23 @@ export const ProductsPage: React.FC = () => {
       </Dialog>
 
       <ImeiManagerDialog open={Boolean(imeiModalProduct)} product={imeiModalProduct} onClose={() => setImeiModalProduct(null)} />
+
+      <ConfirmDialog
+        open={Boolean(deleteDialog)}
+        title={
+          deleteDialog?.mode === 'all'
+            ? `Remove All ${products.length} Products?`
+            : deleteDialog?.mode === 'selected'
+              ? `Delete ${selectedIds.length} Selected Product(s)?`
+              : `Delete Product "${deleteDialog?.product?.name || ''}"?`
+        }
+        message="Unused products are removed permanently. Products linked to existing bills or purchases are safely discontinued so invoice records stay intact."
+        confirmLabel="Remove"
+        confirmColor="error"
+        loading={deleteProductsMutation.isPending}
+        onConfirm={() => deleteDialog && deleteProductsMutation.mutate(deleteDialog)}
+        onClose={() => setDeleteDialog(null)}
+      />
 
       <CameraBarcodeDialog
         open={barcodeCamOpen}

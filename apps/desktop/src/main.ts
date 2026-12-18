@@ -16,7 +16,18 @@ let backendProcess: ChildProcess | null = null;
 let postgresManager: PostgresManager | null = null;
 let apiPort = 4848;
 
-const gotLock = app.requestSingleInstanceLock();
+const customUserDataArg = process.argv.find((arg) => arg.startsWith('--user-data-dir='));
+if (customUserDataArg) {
+  const customDir = customUserDataArg.slice('--user-data-dir='.length).trim();
+  if (customDir) app.setPath('userData', customDir);
+}
+
+const allowMultiInstance =
+  process.argv.includes('--allow-multi-instance') ||
+  process.env.MOBILESHOP_ALLOW_MULTI_INSTANCE === '1' ||
+  Boolean(customUserDataArg);
+
+const gotLock = allowMultiInstance ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
@@ -466,7 +477,7 @@ function registerIpcHandlers() {
   });
 }
 
-app.whenReady().then(async () => {
+if (gotLock) app.whenReady().then(async () => {
   try {
     session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'media');
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {

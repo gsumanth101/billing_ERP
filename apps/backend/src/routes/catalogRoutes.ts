@@ -569,6 +569,99 @@ router.delete(
   }
 );
 
+async function deleteOrArchiveProducts(targetIds: string[], branchId: string, userId: string) {
+  let deletedCount = 0;
+  let archivedCount = 0;
+
+  for (const productId of targetIds) {
+    const product = await prisma.product.findFirst({ where: { id: productId, branchId } });
+    if (!product) continue;
+
+    const [invRefs, purRefs, repRefs] = await Promise.all([
+      prisma.invoiceItem.count({ where: { productId } }),
+      prisma.purchaseItem.count({ where: { productId } }),
+      prisma.repairPart.count({ where: { productId } }),
+    ]);
+
+    if (invRefs + purRefs + repRefs > 0) {
+      await prisma.product.update({
+        where: { id: productId },
+        data: { status: 'DISCONTINUED' },
+      });
+      archivedCount += 1;
+    } else {
+      await prisma.$transaction(async (tx) => {
+        await tx.stockMovement.deleteMany({ where: { productId } });
+        await tx.priceHistory.deleteMany({ where: { productId } });
+        await tx.serializedDevice.deleteMany({ where: { productId } });
+        await tx.product.delete({ where: { id: productId } });
+      });
+      deletedCount += 1;
+    }
+  }
+
+  if (deletedCount + archivedCount > 0) {
+    await recordAuditLog({
+      userId,
+      action: 'DELETE_PRODUCTS',
+      entityType: 'Product',
+      details: { deletedCount, archivedCount },
+    });
+  }
+
+  return { deletedCount, archivedCount };
+}
+
+router.delete('/products/:id', requirePermission(PERMISSIONS.PRODUCTS_EDIT), async (req, res, next) => {
+  try {
+    const resData = await deleteOrArchiveProducts([String(req.params.id)], req.user!.branchId, req.user!.id);
+    if (resData.deletedCount + resData.archivedCount === 0) {
+      throw new AppError('Product not found.', 404, 'PRODUCT_NOT_FOUND');
+    }
+    res.json({
+      success: true,
+      data: resData,
+      message: resData.deletedCount > 0 ? 'Product deleted.' : 'Product archived (used in past bills/purchases).',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post(
+  '/products/bulk-delete',
+  requirePermission(PERMISSIONS.PRODUCTS_EDIT),
+  validateBody(
+    z.object({
+      ids: z.array(z.string()).optional(),
+      deleteAll: z.boolean().optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      let targetIds = req.body.ids || [];
+      if (req.body.deleteAll) {
+        const all = await prisma.product.findMany({
+          where: { branchId: req.user!.branchId },
+          select: { id: true },
+        });
+        targetIds = all.map((p) => p.id);
+      }
+      if (targetIds.length === 0) {
+        throw new AppError('Select at least one product to remove.', 400, 'NO_SELECTION');
+      }
+      const resData = await deleteOrArchiveProducts(targetIds, req.user!.branchId, req.user!.id);
+      res.json({
+        success: true,
+        data: resData,
+        message: `Removed ${resData.deletedCount} product(s)${resData.archivedCount > 0 ? ` and archived ${resData.archivedCount} used in bills` : ''}.`,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // Serialized Devices (IMEI / Serial tracking)
 router.get('/devices', requirePermission(PERMISSIONS.INVENTORY_VIEW), async (req, res, next) => {
   try {

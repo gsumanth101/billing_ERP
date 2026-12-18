@@ -17,6 +17,7 @@ import {
   TableSortLabel,
   TextField,
   Typography,
+  useTheme,
 } from '@mui/material';
 import { Columns3, Download, FileSpreadsheet, Search } from 'lucide-react';
 import { GlassCard } from './GlassCard';
@@ -34,6 +35,8 @@ export interface DataColumn<T> {
   sortValue?: (row: T) => string | number;
   exportValue?: (row: T) => string | number;
   visibleDefault?: boolean;
+  wrap?: boolean;
+  stickyRight?: boolean;
   render: (row: T) => React.ReactNode;
 }
 
@@ -114,6 +117,10 @@ export function DataTable<T>({
   onResetFilters,
   defaultPageSize = 25,
 }: DataTableProps<T>) {
+  const theme = useTheme();
+  const isLight = theme.palette.mode === 'light';
+  const stickyCellBg = isLight ? 'rgba(255, 255, 255, 0.97)' : 'rgba(17, 24, 39, 0.97)';
+  const stickyHeadBg = isLight ? '#F8FAFC' : '#1E293B';
   const density = useAppStore((s) => s.preferences.tableDensity);
   const [internalSearch, setInternalSearch] = useState('');
   const query = searchValue !== undefined ? searchValue : internalSearch;
@@ -235,68 +242,84 @@ export function DataTable<T>({
         : 'no-records';
 
   return (
-    <GlassCard>
+    <GlassCard sx={{ width: '100%', minWidth: 0 }}>
       {/* Toolbar */}
       <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
-        <Stack
-          direction={{ xs: 'column', md: 'row' }}
-          justifyContent="space-between"
-          alignItems={{ md: 'center' }}
-          flexWrap="wrap"
-          useFlexGap
-          gap={1.5}
-        >
-          <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap sx={{ flex: 1 }}>
-            {(onSearchChange || searchKeys) && (
-              <TextField
+        <Stack spacing={1.25}>
+          <Stack
+            direction={{ xs: 'column', md: 'row' }}
+            justifyContent="space-between"
+            alignItems={{ md: 'center' }}
+            flexWrap="wrap"
+            useFlexGap
+            gap={1.25}
+          >
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ flex: '1 1 320px', minWidth: 0 }}>
+              {(onSearchChange || searchKeys) && (
+                <TextField
+                  size="small"
+                  inputRef={searchInputRef}
+                  placeholder={searchPlaceholder}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  sx={{ minWidth: 210, maxWidth: 320, flex: '1 1 220px' }}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <Search size={15} />
+                      </InputAdornment>
+                    ),
+                  }}
+                />
+              )}
+              {filters}
+            </Stack>
+
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
+              <Button
                 size="small"
-                inputRef={searchInputRef}
-                placeholder={searchPlaceholder}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                sx={{ minWidth: 230, maxWidth: 340, flex: 1 }}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <Search size={15} />
-                    </InputAdornment>
-                  ),
-                }}
-              />
-            )}
-            {filters}
+                variant="outlined"
+                startIcon={<Columns3 size={14} />}
+                onClick={(e) => setColAnchor(e.currentTarget)}
+              >
+                Columns
+              </Button>
+
+              {hasExportableColumns && sortedRows.length > 0 && (
+                <>
+                  <Button size="small" variant="outlined" startIcon={<FileSpreadsheet size={14} />} onClick={handleBuiltInExcel}>
+                    Excel
+                  </Button>
+                  <Button size="small" variant="outlined" startIcon={<Download size={14} />} onClick={handleBuiltInCsv}>
+                    CSV
+                  </Button>
+                </>
+              )}
+            </Stack>
           </Stack>
 
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            {selectable && selectedIds.length > 0 && bulkActions && (
-              <Stack direction="row" spacing={1} alignItems="center" mr={0.5}>
-                <Typography variant="caption" fontWeight={700} color="primary.main">
-                  {selectedIds.length} selected
-                </Typography>
-                {bulkActions(selectedIds)}
-              </Stack>
-            )}
-
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<Columns3 size={14} />}
-              onClick={(e) => setColAnchor(e.currentTarget)}
+          {selectable && selectedIds.length > 0 && bulkActions && (
+            <Stack
+              direction="row"
+              spacing={1.25}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              sx={{
+                px: 1.5,
+                py: 0.75,
+                borderRadius: 2,
+                bgcolor: 'action.hover',
+                border: '1px solid',
+                borderColor: 'divider',
+              }}
             >
-              Columns
-            </Button>
-
-            {hasExportableColumns && sortedRows.length > 0 && (
-              <>
-                <Button size="small" variant="outlined" startIcon={<FileSpreadsheet size={14} />} onClick={handleBuiltInExcel}>
-                  Excel
-                </Button>
-                <Button size="small" variant="outlined" startIcon={<Download size={14} />} onClick={handleBuiltInCsv}>
-                  CSV
-                </Button>
-              </>
-            )}
-          </Stack>
+              <Typography variant="caption" fontWeight={700} color="primary.main">
+                {selectedIds.length} row{selectedIds.length === 1 ? '' : 's'} selected
+              </Typography>
+              {bulkActions(selectedIds)}
+            </Stack>
+          )}
         </Stack>
       </Box>
 
@@ -376,14 +399,26 @@ export function DataTable<T>({
         />
       ) : (
         <>
-          <TableContainer sx={{ overflowX: 'auto', maxHeight: 580 }}>
-            <Table size={density === 'compact' ? 'small' : 'medium'} stickyHeader>
+          <TableContainer sx={{ width: '100%', overflowX: 'auto', maxHeight: 580 }}>
+            <Table
+              size={density === 'compact' ? 'small' : 'medium'}
+              stickyHeader
+              sx={{
+                minWidth: '100%',
+                width: 'max-content',
+                '& .MuiTableCell-root': {
+                  px: 1.5,
+                  py: density === 'compact' ? 0.75 : 1.1,
+                },
+              }}
+            >
               <TableHead>
                 <TableRow>
                   {selectable && onSelectionChange && (
                     <TableCell padding="checkbox">
                       <Checkbox
                         size="small"
+                        inputProps={{ 'aria-label': 'Select all rows' }}
                         checked={allPageSelected}
                         onChange={(e) => {
                           if (e.target.checked) {
@@ -395,25 +430,40 @@ export function DataTable<T>({
                       />
                     </TableCell>
                   )}
-                  {activeColumns.map((col) => (
-                    <TableCell
-                      key={col.id}
-                      align={col.align || 'left'}
-                      sx={{ minWidth: col.minWidth, whiteSpace: 'nowrap' }}
-                    >
-                      {col.sortable && col.sortValue ? (
-                        <TableSortLabel
-                          active={sortId === col.id}
-                          direction={sortId === col.id ? sortDir : 'asc'}
-                          onClick={() => toggleSort(col.id)}
-                        >
-                          {col.label}
-                        </TableSortLabel>
-                      ) : (
-                        col.label
-                      )}
-                    </TableCell>
-                  ))}
+                  {activeColumns.map((col) => {
+                    const isSticky = col.stickyRight ?? col.id === 'actions';
+                    return (
+                      <TableCell
+                        key={col.id}
+                        align={col.align || 'left'}
+                        sx={{
+                          minWidth: col.minWidth,
+                          whiteSpace: 'nowrap',
+                          ...(isSticky
+                            ? {
+                                position: 'sticky',
+                                right: 0,
+                                zIndex: 4,
+                                backgroundColor: stickyHeadBg,
+                                boxShadow: '-6px 0 12px -6px rgba(15, 23, 42, 0.16)',
+                              }
+                            : {}),
+                        }}
+                      >
+                        {col.sortable && col.sortValue ? (
+                          <TableSortLabel
+                            active={sortId === col.id}
+                            direction={sortId === col.id ? sortDir : 'asc'}
+                            onClick={() => toggleSort(col.id)}
+                          >
+                            {col.label}
+                          </TableSortLabel>
+                        ) : (
+                          col.label
+                        )}
+                      </TableCell>
+                    );
+                  })}
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -433,6 +483,7 @@ export function DataTable<T>({
                         <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
                           <Checkbox
                             size="small"
+                            inputProps={{ 'aria-label': `Select row ${id}` }}
                             disabled={!rowCanSelect}
                             checked={isSelected}
                             onChange={(e) => {
@@ -442,11 +493,29 @@ export function DataTable<T>({
                           />
                         </TableCell>
                       )}
-                      {activeColumns.map((col) => (
-                        <TableCell key={col.id} align={col.align || 'left'}>
-                          {col.render(row)}
-                        </TableCell>
-                      ))}
+                      {activeColumns.map((col) => {
+                        const isSticky = col.stickyRight ?? col.id === 'actions';
+                        return (
+                          <TableCell
+                            key={col.id}
+                            align={col.align || 'left'}
+                            sx={{
+                              whiteSpace: col.wrap ? 'normal' : 'nowrap',
+                              ...(isSticky
+                                ? {
+                                    position: 'sticky',
+                                    right: 0,
+                                    zIndex: 2,
+                                    backgroundColor: stickyCellBg,
+                                    boxShadow: '-6px 0 12px -6px rgba(15, 23, 42, 0.14)',
+                                  }
+                                : {}),
+                            }}
+                          >
+                            {col.render(row)}
+                          </TableCell>
+                        );
+                      })}
                     </TableRow>
                   );
                 })}

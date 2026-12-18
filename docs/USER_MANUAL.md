@@ -75,6 +75,12 @@ MobileShop ERP works 100% offline, so both account signup and full credential re
 - **Product Photos**: Upload a product image when creating or editing any product; thumbnails appear in both Products and POS grids.
 - **Bulk Stock Upload**: Download the pre-formatted Excel/CSV template from **Products → Bulk Upload**, fill in products, stock quantities, and comma-separated IMEIs, and import them in one batch.
 - **Bulk IMEI / Serial Manager & Camera IMEI Scanning**: Open **IMEI Manager** from any product row (or **Inventory → IMEI / Serialized Devices**) to scan IMEIs continuously using your webcam/USB camera (**Scan IMEIs with Camera**), scan with a USB barcode reader, or add/remove IMEIs in bulk. Camera IMEI scanning is also built directly into **Purchases** and **Mobile Servicing Intake**.
+- **Delete, Select Multiple & Remove All (`Invoices & Billing` and `Products`)**:
+  - Every table has a sticky right-hand **Actions** column with a red **Delete (trash)** button for individual items (`Cancel Invoice` and `Delete Invoice Permanently` on Invoices; `Delete Product` on Products).
+  - Tick row checkboxes to reveal **Delete Selected (N)**, or use **Remove All (N)** in the header to clear records in bulk (deleting an invoice safely restores deducted product stock and returns sold IMEIs to `IN_STOCK`).
+- **Edit Invoices & Save History With Notes (`Invoices & Billing`)**:
+  - Click the blue **Edit Invoice (pencil)** icon on any finalized invoice row (or **Edit Invoice** inside its detail drawer) to modify customer, line items, quantities, prices, discounts, GST mode, or bill notes.
+  - Enter mandatory **Edit Reason / History Notes** before clicking **Save Edit & Record History**. Stock and IMEIs reconcile automatically and every revision (`Rev #`, editor, timestamp, notes, and total comparison) stays permanently viewable in the invoice drawer.
 - **Stock Exports**: Export your live catalog & stock valuation to **Excel** or **CSV**.
 
 ---

@@ -731,5 +731,84 @@ describe('MobileShop ERP End-to-End API & Database Integration Suite', () => {
       });
     expect(suResetNoUser.status).toBe(200);
     expect(suResetNoUser.body.data.recoveredUsername).toBe(suUsername);
+
+    // Create disposable product & invoice, verify individual & bulk delete restore stock cleanly
+    const dispProd = await request(app)
+      .post('/api/v1/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `Disposable Accessory ${suUniq}`,
+        sku: `DISP-${suUniq}`,
+        categoryId,
+        purchasePrice: 100,
+        sellingPrice: 200,
+        mrp: 250,
+        gstPercent: 18,
+        stockQty: 5,
+        trackImei: false,
+      });
+    expect(dispProd.status).toBe(201);
+    const dispId = dispProd.body.data.id;
+
+    const dispInv = await request(app)
+      .post('/api/v1/invoices')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        customerInline: { name: 'Delete Test Buyer', mobile: `91234${suUniq}` },
+        isGst: false,
+        items: [{ productId: dispId, quantity: 2 }],
+        payments: [{ paymentMethod: 'CASH', amount: 400 }],
+      });
+    expect(dispInv.status).toBe(201);
+
+    // Edit invoice validation requires editNotes
+    const badEdit = await request(app)
+      .put(`/api/v1/invoices/${dispInv.body.data.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        isGst: false,
+        items: [{ productId: dispId, quantity: 3, unitPrice: 200 }],
+        editNotes: ' ',
+      });
+    expect(badEdit.status).toBe(400);
+
+    // Edit invoice quantity 2 -> 3 with revision notes & verify stock, balanceDue, and revision history
+    const editedInv = await request(app)
+      .put(`/api/v1/invoices/${dispInv.body.data.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        isGst: false,
+        notes: 'Updated bill note',
+        editNotes: 'Customer added 1 extra cable at counter',
+        items: [{ productId: dispId, quantity: 3, unitPrice: 200 }],
+      });
+    expect(editedInv.status).toBe(200);
+    expect(Number(editedInv.body.data.grandTotal)).toBe(600);
+    expect(Number(editedInv.body.data.balanceDue)).toBe(200);
+    expect(editedInv.body.data.paymentStatus).toBe('PARTIAL');
+    expect(editedInv.body.data.revisions.length).toBe(1);
+    expect(editedInv.body.data.revisions[0].editNotes).toBe('Customer added 1 extra cable at counter');
+
+    const stockMid = await prisma.product.findUniqueOrThrow({ where: { id: dispId } });
+    expect(stockMid.stockQty).toBe(2);
+
+    const revListRes = await request(app)
+      .get(`/api/v1/invoices/${dispInv.body.data.id}/revisions`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(revListRes.status).toBe(200);
+    expect(revListRes.body.data.length).toBe(1);
+
+    const afterInvDel = await request(app)
+      .delete(`/api/v1/invoices/${dispInv.body.data.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(afterInvDel.status).toBe(200);
+
+    const reloadedProd = await prisma.product.findUniqueOrThrow({ where: { id: dispId } });
+    expect(reloadedProd.stockQty).toBe(5);
+
+    const delProdRes = await request(app)
+      .delete(`/api/v1/products/${dispId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delProdRes.status).toBe(200);
   });
 });

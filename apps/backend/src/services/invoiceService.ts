@@ -46,6 +46,207 @@ export interface CreateInvoiceInput {
   terms?: string | null;
 }
 
+export interface UpdateInvoiceInput {
+  customerId?: string;
+  isGst?: boolean;
+  supplyType?: SupplyType;
+  taxMode?: TaxMode;
+  invoiceDiscountAmount?: number;
+  invoiceDiscountPercent?: number;
+  items: CreateInvoiceLineInput[];
+  notes?: string | null;
+  terms?: string | null;
+  editNotes: string;
+}
+
+interface ResolvedInvoiceLine {
+  productId: string | null;
+  itemName: string;
+  hsnSacCode: string | null;
+  quantity: number;
+  unitPrice: number;
+  purchasePrice: number;
+  discountPercent?: number;
+  discountAmount?: number;
+  gstPercent: number;
+  serializedDeviceId: string | null;
+  imeiSnapshot: string | null;
+}
+
+function buildInvoiceSnapshot(invoice: any) {
+  return {
+    invoiceNumber: invoice.invoiceNumber,
+    invoiceType: invoice.invoiceType,
+    customerId: invoice.customerId,
+    customerName: invoice.customer?.name || null,
+    customerMobile: invoice.customer?.mobile || null,
+    isGst: invoice.isGst,
+    supplyType: invoice.supplyType,
+    taxMode: invoice.taxMode,
+    subtotal: toNumber(invoice.subtotal),
+    itemDiscountTotal: toNumber(invoice.itemDiscountTotal),
+    invoiceDiscountAmount: toNumber(invoice.invoiceDiscountAmount),
+    totalDiscount: toNumber(invoice.totalDiscount),
+    taxableTotal: toNumber(invoice.taxableTotal),
+    cgstTotal: toNumber(invoice.cgstTotal),
+    sgstTotal: toNumber(invoice.sgstTotal),
+    igstTotal: toNumber(invoice.igstTotal),
+    taxTotal: toNumber(invoice.taxTotal),
+    roundOff: toNumber(invoice.roundOff),
+    grandTotal: toNumber(invoice.grandTotal),
+    paidAmount: toNumber(invoice.paidAmount),
+    balanceDue: toNumber(invoice.balanceDue),
+    paymentStatus: invoice.paymentStatus,
+    notes: invoice.notes ?? null,
+    terms: invoice.terms ?? null,
+    items: (invoice.items || []).map((item: any) => ({
+      productId: item.productId ?? null,
+      itemName: item.itemName,
+      hsnSacCode: item.hsnSacCode ?? null,
+      quantity: item.quantity,
+      unitPrice: toNumber(item.unitPrice),
+      discountAmount: toNumber(item.discountAmount),
+      gstPercent: toNumber(item.gstPercent),
+      lineTotal: toNumber(item.lineTotal),
+      serializedDeviceId: item.serializedDeviceId ?? null,
+      imeiSnapshot: item.imeiSnapshot ?? null,
+    })),
+  };
+}
+
+async function resolveInvoiceLinesInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    items: CreateInvoiceLineInput[];
+    user: AuthUser;
+    settings: { enableImeiTracking: boolean };
+    existingItemPrices?: Map<string, number>;
+    enforceImei?: boolean;
+  }
+): Promise<ResolvedInvoiceLine[]> {
+  const { items, user, settings, existingItemPrices, enforceImei = true } = params;
+  const resolvedLines: ResolvedInvoiceLine[] = [];
+  const seenDeviceIds = new Set<string>();
+
+  for (const line of items) {
+    if (line.quantity <= 0) {
+      throw new AppError('Item quantity must be greater than zero.', 400, 'INVALID_QUANTITY');
+    }
+
+    const hasLineDiscount =
+      (line.discountAmount && line.discountAmount > 0) ||
+      (line.discountPercent && line.discountPercent > 0);
+    if (hasLineDiscount && !hasPermission(user.permissions, PERMISSIONS.POS_DISCOUNT)) {
+      throw new AppError('Permission denied: you cannot apply item discounts.', 403, 'DISCOUNT_FORBIDDEN');
+    }
+
+    if (line.productId) {
+      const product = await tx.product.findUnique({ where: { id: line.productId } });
+      if (!product) {
+        throw new AppError(`Product ${line.productId} not found.`, 404, 'PRODUCT_NOT_FOUND');
+      }
+
+      const catalogPrice = toNumber(product.sellingPrice);
+      const existingPrice = existingItemPrices?.get(product.id);
+      const unitPrice = line.unitPrice !== undefined ? line.unitPrice : catalogPrice;
+      const matchesCatalogOrExisting =
+        round2(unitPrice) === round2(catalogPrice) ||
+        (existingPrice !== undefined && round2(unitPrice) === round2(existingPrice));
+
+      if (line.unitPrice !== undefined && !matchesCatalogOrExisting) {
+        if (!hasPermission(user.permissions, PERMISSIONS.POS_CUSTOM_PRICE)) {
+          throw new AppError(
+            `Permission denied: custom pricing is restricted for "${product.name}".`,
+            403,
+            'CUSTOM_PRICE_FORBIDDEN'
+          );
+        }
+        if (product.minSellingPrice && unitPrice < toNumber(product.minSellingPrice)) {
+          throw new AppError(
+            `Selling price for "${product.name}" cannot be lower than minimum selling price (${toNumber(product.minSellingPrice)}).`,
+            400,
+            'BELOW_MIN_PRICE'
+          );
+        }
+      }
+
+      let imeiSnapshot: string | null = null;
+      const mustEnforceImei = enforceImei && settings.enableImeiTracking && product.trackImei;
+      if (mustEnforceImei || line.serializedDeviceId) {
+        if (mustEnforceImei && line.quantity !== 1) {
+          throw new AppError(
+            `IMEI-tracked product "${product.name}" must be billed 1 unit per serialized line.`,
+            400,
+            'SERIALIZED_QTY_MUST_BE_ONE'
+          );
+        }
+        if (mustEnforceImei && !line.serializedDeviceId) {
+          throw new AppError(
+            `Please select or scan an IMEI / Serial Number for "${product.name}".`,
+            400,
+            'IMEI_REQUIRED'
+          );
+        }
+        if (line.serializedDeviceId) {
+          if (seenDeviceIds.has(line.serializedDeviceId)) {
+            throw new AppError('Duplicate serialized device in the same invoice.', 400, 'DUPLICATE_IMEI');
+          }
+          seenDeviceIds.add(line.serializedDeviceId);
+
+          const device = await tx.serializedDevice.findUnique({ where: { id: line.serializedDeviceId } });
+          if (!device || device.productId !== product.id) {
+            throw new AppError(`Invalid serialized device for "${product.name}".`, 400, 'INVALID_DEVICE');
+          }
+          if (device.status !== 'IN_STOCK') {
+            throw new AppError(
+              `Device ${device.imei1 || device.serialNumber} is already ${device.status} and cannot be sold.`,
+              409,
+              'DEVICE_ALREADY_SOLD'
+            );
+          }
+          imeiSnapshot = device.imei1 || device.serialNumber || null;
+        }
+      }
+
+      resolvedLines.push({
+        productId: product.id,
+        itemName: line.itemName || product.name,
+        hsnSacCode: line.hsnSacCode ?? product.hsnCode,
+        quantity: line.quantity,
+        unitPrice,
+        purchasePrice: toNumber(product.purchasePrice),
+        discountPercent: line.discountPercent,
+        discountAmount: line.discountAmount,
+        gstPercent: line.gstPercent ?? toNumber(product.gstPercent),
+        serializedDeviceId: line.serializedDeviceId ?? null,
+        imeiSnapshot,
+      });
+    } else {
+      if (existingItemPrices === undefined && !hasPermission(user.permissions, PERMISSIONS.POS_CUSTOM_PRICE)) {
+        throw new AppError('Permission denied: custom line items require custom price permission.', 403, 'CUSTOM_PRICE_FORBIDDEN');
+      }
+      if (!line.itemName || line.unitPrice === undefined) {
+        throw new AppError('Custom items require itemName and unitPrice.', 400, 'INVALID_CUSTOM_ITEM');
+      }
+      resolvedLines.push({
+        productId: null,
+        itemName: line.itemName,
+        hsnSacCode: line.hsnSacCode ?? null,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        purchasePrice: 0,
+        discountPercent: line.discountPercent,
+        discountAmount: line.discountAmount,
+        gstPercent: line.gstPercent ?? 18,
+        serializedDeviceId: null,
+        imeiSnapshot: null,
+      });
+    }
+  }
+
+  return resolvedLines;
+}
+
 export function computePaymentStatus(grandTotal: number, paidAmount: number): PaymentStatus {
   const paid = round2(paidAmount);
   const total = round2(grandTotal);
@@ -131,133 +332,11 @@ export async function createSaleInvoice(input: CreateInvoiceInput, user: AuthUse
       throw new AppError('Permission denied: you cannot apply invoice discounts.', 403, 'DISCOUNT_FORBIDDEN');
     }
 
-    const resolvedLines: Array<{
-      productId: string | null;
-      itemName: string;
-      hsnSacCode: string | null;
-      quantity: number;
-      unitPrice: number;
-      purchasePrice: number;
-      discountPercent?: number;
-      discountAmount?: number;
-      gstPercent: number;
-      serializedDeviceId: string | null;
-      imeiSnapshot: string | null;
-    }> = [];
-
-    const seenDeviceIds = new Set<string>();
-
-    for (const line of input.items) {
-      if (line.quantity <= 0) {
-        throw new AppError('Item quantity must be greater than zero.', 400, 'INVALID_QUANTITY');
-      }
-
-      const hasLineDiscount =
-        (line.discountAmount && line.discountAmount > 0) ||
-        (line.discountPercent && line.discountPercent > 0);
-      if (hasLineDiscount && !hasPermission(user.permissions, PERMISSIONS.POS_DISCOUNT)) {
-        throw new AppError('Permission denied: you cannot apply item discounts.', 403, 'DISCOUNT_FORBIDDEN');
-      }
-
-      if (line.productId) {
-        const product = await tx.product.findUnique({ where: { id: line.productId } });
-        if (!product) {
-          throw new AppError(`Product ${line.productId} not found.`, 404, 'PRODUCT_NOT_FOUND');
-        }
-
-        const catalogPrice = toNumber(product.sellingPrice);
-        const unitPrice = line.unitPrice !== undefined ? line.unitPrice : catalogPrice;
-
-        if (line.unitPrice !== undefined && round2(line.unitPrice) !== round2(catalogPrice)) {
-          if (!hasPermission(user.permissions, PERMISSIONS.POS_CUSTOM_PRICE)) {
-            throw new AppError(
-              `Permission denied: custom pricing is restricted for "${product.name}".`,
-              403,
-              'CUSTOM_PRICE_FORBIDDEN'
-            );
-          }
-          if (product.minSellingPrice && unitPrice < toNumber(product.minSellingPrice)) {
-            throw new AppError(
-              `Selling price for "${product.name}" cannot be lower than minimum selling price (${toNumber(product.minSellingPrice)}).`,
-              400,
-              'BELOW_MIN_PRICE'
-            );
-          }
-        }
-
-        let imeiSnapshot: string | null = null;
-        const enforceImei = settings.enableImeiTracking && product.trackImei;
-        if (enforceImei || line.serializedDeviceId) {
-          if (enforceImei && line.quantity !== 1) {
-            throw new AppError(
-              `IMEI-tracked product "${product.name}" must be billed 1 unit per serialized line.`,
-              400,
-              'SERIALIZED_QTY_MUST_BE_ONE'
-            );
-          }
-          if (enforceImei && !line.serializedDeviceId) {
-            throw new AppError(
-              `Please select or scan an IMEI / Serial Number for "${product.name}".`,
-              400,
-              'IMEI_REQUIRED'
-            );
-          }
-          if (line.serializedDeviceId) {
-            if (seenDeviceIds.has(line.serializedDeviceId)) {
-              throw new AppError('Duplicate serialized device in the same invoice.', 400, 'DUPLICATE_IMEI');
-            }
-            seenDeviceIds.add(line.serializedDeviceId);
-
-            const device = await tx.serializedDevice.findUnique({ where: { id: line.serializedDeviceId } });
-            if (!device || device.productId !== product.id) {
-              throw new AppError(`Invalid serialized device for "${product.name}".`, 400, 'INVALID_DEVICE');
-            }
-            if (device.status !== 'IN_STOCK') {
-              throw new AppError(
-                `Device ${device.imei1 || device.serialNumber} is already ${device.status} and cannot be sold.`,
-                409,
-                'DEVICE_ALREADY_SOLD'
-              );
-            }
-            imeiSnapshot = device.imei1 || device.serialNumber || null;
-          }
-        }
-
-        resolvedLines.push({
-          productId: product.id,
-          itemName: line.itemName || product.name,
-          hsnSacCode: line.hsnSacCode ?? product.hsnCode,
-          quantity: line.quantity,
-          unitPrice,
-          purchasePrice: toNumber(product.purchasePrice),
-          discountPercent: line.discountPercent,
-          discountAmount: line.discountAmount,
-          gstPercent: line.gstPercent ?? toNumber(product.gstPercent),
-          serializedDeviceId: line.serializedDeviceId ?? null,
-          imeiSnapshot,
-        });
-      } else {
-        if (!hasPermission(user.permissions, PERMISSIONS.POS_CUSTOM_PRICE)) {
-          throw new AppError('Permission denied: custom line items require custom price permission.', 403, 'CUSTOM_PRICE_FORBIDDEN');
-        }
-        if (!line.itemName || line.unitPrice === undefined) {
-          throw new AppError('Custom items require itemName and unitPrice.', 400, 'INVALID_CUSTOM_ITEM');
-        }
-        resolvedLines.push({
-          productId: null,
-          itemName: line.itemName,
-          hsnSacCode: line.hsnSacCode ?? null,
-          quantity: line.quantity,
-          unitPrice: line.unitPrice,
-          purchasePrice: 0,
-          discountPercent: line.discountPercent,
-          discountAmount: line.discountAmount,
-          gstPercent: line.gstPercent ?? 18,
-          serializedDeviceId: null,
-          imeiSnapshot: null,
-        });
-      }
-    }
+    const resolvedLines = await resolveInvoiceLinesInTx(tx, {
+      items: input.items,
+      user,
+      settings,
+    });
 
     const customerDiscountPct =
       !hasInvoiceDiscount && toNumber(customer.discountPercent) > 0
@@ -752,4 +831,338 @@ export async function processSalesReturn(
   });
 
   return result;
+}
+
+export async function deleteInvoices(
+  params: { ids?: string[]; deleteAll?: boolean },
+  user: AuthUser
+) {
+  const targetInvoices = await prisma.invoice.findMany({
+    where: {
+      branchId: user.branchId,
+      ...(!params.deleteAll && params.ids?.length ? { id: { in: params.ids } } : {}),
+    },
+    include: { items: true },
+  });
+
+  if (targetInvoices.length === 0) {
+    return { deletedCount: 0 };
+  }
+
+  const targetIds = targetInvoices.map((inv) => inv.id);
+
+  await prisma.$transaction(async (tx) => {
+    for (const invoice of targetInvoices) {
+      if (invoice.status === 'FINALIZED' && invoice.invoiceType === 'SALE') {
+        for (const item of invoice.items) {
+          if (item.productId) {
+            await tx.product.update({
+              where: { id: item.productId },
+              data: { stockQty: { increment: item.quantity } },
+            });
+          }
+          if (item.serializedDeviceId) {
+            await tx.serializedDevice.updateMany({
+              where: { id: item.serializedDeviceId, status: 'SOLD' },
+              data: { status: 'IN_STOCK', saleInvoiceId: null, customerId: null },
+            });
+          }
+        }
+      }
+    }
+
+    await tx.invoice.updateMany({
+      where: { originalInvoiceId: { in: targetIds } },
+      data: { originalInvoiceId: null },
+    });
+
+    await tx.serializedDevice.updateMany({
+      where: { saleInvoiceId: { in: targetIds } },
+      data: { saleInvoiceId: null, customerId: null, status: 'IN_STOCK' },
+    });
+
+    await tx.payment.deleteMany({
+      where: { invoiceId: { in: targetIds } },
+    });
+
+    await tx.stockMovement.deleteMany({
+      where: { referenceId: { in: targetIds } },
+    });
+
+    await tx.invoice.deleteMany({
+      where: { id: { in: targetIds } },
+    });
+  });
+
+  await recordAuditLog({
+    userId: user.id,
+    action: 'DELETE_INVOICES',
+    entityType: 'Invoice',
+    details: { count: targetIds.length, deleteAll: Boolean(params.deleteAll) },
+  });
+
+  return { deletedCount: targetIds.length };
+}
+
+export async function updateInvoice(invoiceId: string, input: UpdateInvoiceInput, user: AuthUser) {
+  const editNotes = input.editNotes.trim();
+  if (editNotes.length < 3) {
+    throw new AppError('Please enter edit notes (at least 3 characters) to save invoice history.', 400, 'EDIT_NOTES_REQUIRED');
+  }
+  if (!input.items || input.items.length === 0) {
+    throw new AppError('Invoice must contain at least one item.', 400, 'EMPTY_INVOICE');
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const existing = await tx.invoice.findUnique({
+      where: { id: invoiceId },
+      include: {
+        items: true,
+        customer: true,
+        payments: true,
+        revisions: { orderBy: { revisionNumber: 'desc' }, take: 1 },
+      },
+    });
+
+    if (!existing) throw new AppError('Invoice not found.', 404, 'INVOICE_NOT_FOUND');
+    if (existing.branchId !== user.branchId) {
+      throw new AppError('Access denied for invoice outside your branch.', 403, 'BRANCH_MISMATCH');
+    }
+    if (existing.status !== 'FINALIZED') {
+      throw new AppError('Only finalized invoices can be edited.', 400, 'INVOICE_NOT_EDITABLE');
+    }
+    if (existing.invoiceType === 'CREDIT_NOTE' || existing.invoiceType === 'RETURN') {
+      throw new AppError('Return credit notes cannot be edited.', 400, 'INVOICE_TYPE_LOCKED');
+    }
+
+    const settings = await tx.shopSettings.findUniqueOrThrow({ where: { id: 'default' } });
+    const previousSnapshot = buildInvoiceSnapshot(existing);
+
+    const customerId = input.customerId || existing.customerId;
+    const customer = await tx.customer.findUnique({ where: { id: customerId } });
+    if (!customer || !customer.isActive) {
+      throw new AppError('Selected customer was not found or is inactive.', 404, 'CUSTOMER_NOT_FOUND');
+    }
+
+    const isGst = input.isGst ?? existing.isGst;
+    let supplyType: SupplyType = input.supplyType ?? (isGst ? existing.supplyType === 'NON_GST' ? settings.defaultSupplyType : existing.supplyType : 'NON_GST');
+    if (!isGst) {
+      supplyType = 'NON_GST';
+    }
+    const taxMode: TaxMode = input.taxMode ?? existing.taxMode;
+
+    const existingInvoiceDisc = toNumber(existing.invoiceDiscountAmount);
+    const hasNewInvoiceDiscount =
+      (input.invoiceDiscountAmount !== undefined && round2(input.invoiceDiscountAmount) !== round2(existingInvoiceDisc) && input.invoiceDiscountAmount > 0) ||
+      (input.invoiceDiscountPercent !== undefined && input.invoiceDiscountPercent > 0);
+    if (hasNewInvoiceDiscount && !hasPermission(user.permissions, PERMISSIONS.POS_DISCOUNT)) {
+      throw new AppError('Permission denied: you cannot apply invoice discounts.', 403, 'DISCOUNT_FORBIDDEN');
+    }
+
+    const existingItemPrices = new Map<string, number>();
+    for (const oldItem of existing.items) {
+      if (oldItem.productId) {
+        existingItemPrices.set(oldItem.productId, toNumber(oldItem.unitPrice));
+      }
+    }
+
+    // Revert existing SALE stock deductions and release sold IMEIs before applying edited lines
+    if (existing.invoiceType === 'SALE') {
+      for (const oldItem of existing.items) {
+        if (oldItem.productId) {
+          await recordStockMovement(tx, {
+            productId: oldItem.productId,
+            branchId: existing.branchId,
+            movementType: 'ADJUSTMENT_IN',
+            quantityChange: oldItem.quantity,
+            unitCost: toNumber(oldItem.purchasePrice),
+            referenceType: 'INVOICE_EDIT',
+            referenceId: existing.id,
+            serializedDeviceId: oldItem.serializedDeviceId ?? undefined,
+            notes: `Edit reversal on ${existing.invoiceNumber}: ${editNotes}`,
+            userId: user.id,
+          });
+          if (oldItem.serializedDeviceId) {
+            await transitionSerializedDevice(tx, {
+              deviceId: oldItem.serializedDeviceId,
+              expectedStatus: 'SOLD',
+              newStatus: 'IN_STOCK',
+              saleInvoiceId: null,
+              customerId: null,
+            });
+          }
+        }
+      }
+    }
+
+    const resolvedLines = await resolveInvoiceLinesInTx(tx, {
+      items: input.items,
+      user,
+      settings,
+      existingItemPrices,
+      enforceImei: existing.invoiceType === 'SALE',
+    });
+
+    const totals = calculateInvoiceTotals({
+      items: resolvedLines.map((l) => ({
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        discountPercent: l.discountPercent,
+        discountAmount: l.discountAmount,
+        gstPercent: l.gstPercent,
+        taxMode,
+      })),
+      supplyType,
+      invoiceDiscountAmount: input.invoiceDiscountAmount ?? existingInvoiceDisc,
+      invoiceDiscountPercent: input.invoiceDiscountPercent ?? 0,
+      roundToNearestRupee: settings.roundToNearestRupee,
+    });
+
+    const paidAmount = round2(toNumber(existing.paidAmount));
+    if (paidAmount > totals.grandTotal + 0.01) {
+      throw new AppError(
+        `Updated grand total (${totals.grandTotal.toFixed(2)}) cannot be lower than already collected payments (${paidAmount.toFixed(2)}).`,
+        400,
+        'TOTAL_BELOW_PAID'
+      );
+    }
+    if (customer.isWalkIn && totals.grandTotal > paidAmount + 0.01) {
+      throw new AppError(
+        'Walk-in customer invoices cannot carry an unpaid balance due. Select a named customer first.',
+        400,
+        'WALKIN_NO_CREDIT'
+      );
+    }
+
+    const balanceDue = Math.max(0, round2(totals.grandTotal - paidAmount));
+    const paymentStatus = computePaymentStatus(totals.grandTotal, paidAmount);
+
+    await tx.invoiceItem.deleteMany({ where: { invoiceId: existing.id } });
+
+    const savedInvoice = await tx.invoice.update({
+      where: { id: existing.id },
+      data: {
+        customerId: customer.id,
+        isGst,
+        supplyType,
+        taxMode,
+        subtotal: totals.subtotal,
+        itemDiscountTotal: totals.itemDiscountTotal,
+        invoiceDiscountAmount: totals.invoiceDiscountAmount,
+        totalDiscount: totals.totalDiscount,
+        taxableTotal: totals.taxableTotal,
+        cgstTotal: totals.cgstTotal,
+        sgstTotal: totals.sgstTotal,
+        igstTotal: totals.igstTotal,
+        taxTotal: totals.taxTotal,
+        roundOff: totals.roundOff,
+        grandTotal: totals.grandTotal,
+        balanceDue,
+        paymentStatus,
+        notes: input.notes !== undefined ? input.notes : existing.notes,
+        terms: input.terms !== undefined ? input.terms : existing.terms,
+        items: {
+          create: resolvedLines.map((line, idx) => {
+            const calc = totals.items[idx];
+            return {
+              productId: line.productId,
+              itemName: line.itemName,
+              hsnSacCode: line.hsnSacCode,
+              quantity: calc.quantity,
+              unitPrice: calc.unitPrice,
+              purchasePrice: line.purchasePrice,
+              discountAmount: calc.discountAmount,
+              taxableValue: calc.taxableValue,
+              gstPercent: calc.gstPercent,
+              cgstPercent: calc.cgstPercent,
+              sgstPercent: calc.sgstPercent,
+              igstPercent: calc.igstPercent,
+              cgstAmount: calc.cgstAmount,
+              sgstAmount: calc.sgstAmount,
+              igstAmount: calc.igstAmount,
+              taxAmount: calc.taxAmount,
+              lineTotal: calc.lineTotal,
+              serializedDeviceId: line.serializedDeviceId,
+              imeiSnapshot: line.imeiSnapshot,
+            };
+          }),
+        },
+      },
+      include: {
+        items: { include: { product: true, serializedDevice: true } },
+        customer: true,
+        payments: { orderBy: { paymentDate: 'asc' } },
+      },
+    });
+
+    // Deduct updated stock and mark updated IMEIs SOLD for SALE invoices
+    if (existing.invoiceType === 'SALE') {
+      for (const line of resolvedLines) {
+        if (line.productId) {
+          await recordStockMovement(tx, {
+            productId: line.productId,
+            branchId: existing.branchId,
+            movementType: 'SALE_OUT',
+            quantityChange: -line.quantity,
+            unitCost: line.purchasePrice,
+            referenceType: 'INVOICE_EDIT',
+            referenceId: existing.id,
+            serializedDeviceId: line.serializedDeviceId ?? undefined,
+            notes: `Updated sale on ${existing.invoiceNumber}: ${editNotes}`,
+            userId: user.id,
+          });
+          if (line.serializedDeviceId) {
+            await transitionSerializedDevice(tx, {
+              deviceId: line.serializedDeviceId,
+              expectedStatus: 'IN_STOCK',
+              newStatus: 'SOLD',
+              saleInvoiceId: existing.id,
+              customerId: customer.id,
+            });
+          }
+        }
+      }
+    }
+
+    const nextRevisionNumber = (existing.revisions[0]?.revisionNumber || 0) + 1;
+    const newSnapshot = buildInvoiceSnapshot(savedInvoice);
+
+    await tx.invoiceRevision.create({
+      data: {
+        invoiceId: existing.id,
+        revisionNumber: nextRevisionNumber,
+        editNotes,
+        editedById: user.id,
+        previousSnapshot: previousSnapshot as Prisma.InputJsonValue,
+        newSnapshot: newSnapshot as Prisma.InputJsonValue,
+        previousTotal: toNumber(existing.grandTotal),
+        newTotal: totals.grandTotal,
+      },
+    });
+
+    return tx.invoice.findUniqueOrThrow({
+      where: { id: existing.id },
+      include: {
+        customer: true,
+        items: { include: { product: true, serializedDevice: true } },
+        payments: { orderBy: { paymentDate: 'asc' } },
+        user: { select: { id: true, fullName: true, username: true } },
+        revisions: {
+          include: { editedBy: { select: { id: true, fullName: true, username: true } } },
+          orderBy: { revisionNumber: 'desc' },
+        },
+        repairJob: true,
+      },
+    });
+  });
+
+  await recordAuditLog({
+    userId: user.id,
+    action: 'UPDATE_INVOICE',
+    entityType: 'Invoice',
+    entityId: invoiceId,
+    details: { editNotes, grandTotal: toNumber(updated.grandTotal) },
+  });
+
+  return updated;
 }
