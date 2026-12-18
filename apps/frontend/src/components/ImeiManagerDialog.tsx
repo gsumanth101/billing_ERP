@@ -25,9 +25,11 @@ import {
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Camera, Plus, Trash2 } from 'lucide-react';
+import { formatImeiInput } from '@mobileshop/shared';
 import { apiClient } from '../api/client';
 import { useToast } from './ToastProvider';
+import { CameraBarcodeDialog } from './CameraBarcodeDialog';
 
 interface ImeiManagerDialogProps {
   open: boolean;
@@ -45,6 +47,7 @@ export const ImeiManagerDialog: React.FC<ImeiManagerDialogProps> = ({ open, prod
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [bulkText, setBulkText] = useState('');
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [color, setColor] = useState('');
   const [storage, setStorage] = useState('');
   const [modelNumber, setModelNumber] = useState('');
@@ -283,8 +286,21 @@ export const ImeiManagerDialog: React.FC<ImeiManagerDialogProps> = ({ open, prod
         {tab === 1 && (
           <Stack spacing={2}>
             <Alert severity="info">
-              Scan boxes with your barcode scanner or paste multiple IMEI / Serial numbers below (one per line or comma-separated). Stock quantity updates automatically!
+              Scan boxes with your barcode scanner device, use your webcam/camera, or paste multiple IMEI / Serial numbers below (one per line or comma-separated). Stock quantity updates automatically!
             </Alert>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+              <Typography variant="caption" color="text.secondary">
+                Supports continuous multi-IMEI camera scanning and USB barcode readers
+              </Typography>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<Camera size={15} />}
+                onClick={() => setCameraOpen(true)}
+              >
+                Scan IMEIs with Camera
+              </Button>
+            </Stack>
             <TextField
               label="IMEI / Serial Numbers"
               placeholder={'356938035643801\n356938035643802\n356938035643803'}
@@ -323,6 +339,29 @@ export const ImeiManagerDialog: React.FC<ImeiManagerDialogProps> = ({ open, prod
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
+
+      <CameraBarcodeDialog
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        defaultContinuous
+        title={`Scan IMEI / Serial — ${product.name}`}
+        onDetect={(raw) => {
+          const clean = formatImeiInput(raw);
+          if (!clean) return;
+          setBulkText((prev) => {
+            const existing = prev
+              .split(/[\r\n,;]+/)
+              .map((s) => s.trim().toUpperCase())
+              .filter(Boolean);
+            if (existing.includes(clean)) {
+              showToast(`IMEI ${clean} is already in the list.`, 'warning');
+              return prev;
+            }
+            showToast(`Captured IMEI: ${clean}`, 'success');
+            return prev.trim() ? `${prev.trim()}\n${clean}` : clean;
+          });
+        }}
+      />
     </Dialog>
   );
 };

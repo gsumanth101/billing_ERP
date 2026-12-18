@@ -10,6 +10,8 @@ import {
   Divider,
   FormControlLabel,
   Grid2 as Grid,
+  IconButton,
+  InputAdornment,
   MenuItem,
   Stack,
   Step,
@@ -22,16 +24,18 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Clock, Plus, Printer, Receipt, Wrench } from 'lucide-react';
-import { REPAIR_STATUS_LABELS, REPAIR_STATUSES, RepairStatus } from '@mobileshop/shared';
+import { Camera, CheckCircle2, Clock, Plus, Printer, Receipt, Wrench } from 'lucide-react';
+import { REPAIR_STATUS_LABELS, REPAIR_STATUSES, RepairStatus, formatImeiInput } from '@mobileshop/shared';
 import { apiClient, getApiBaseUrl } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { InvoicePreviewDialog } from '../components/InvoicePreviewDialog';
+import { CameraBarcodeDialog } from '../components/CameraBarcodeDialog';
 import { NumberField } from '../components/NumberField';
 import { PageHeader } from '../components/PageHeader';
 import { StatCard } from '../components/StatCard';
@@ -50,6 +54,7 @@ export const RepairsPage: React.FC = () => {
 
   const [statusFilter, setStatusFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
+  const [imeiCamOpen, setImeiCamOpen] = useState(false);
   const [newJob, setNewJob] = useState({
     customerId: '',
     deviceBrand: '',
@@ -379,7 +384,23 @@ export const RepairsPage: React.FC = () => {
               <TextField label="Device Model" value={newJob.deviceModel} onChange={(e) => setNewJob({ ...newJob, deviceModel: e.target.value })} fullWidth required />
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
-              <TextField label="IMEI Number" value={newJob.imei} onChange={(e) => setNewJob({ ...newJob, imei: e.target.value })} fullWidth />
+              <TextField
+                label="IMEI Number"
+                value={newJob.imei}
+                onChange={(e) => setNewJob({ ...newJob, imei: formatImeiInput(e.target.value) })}
+                fullWidth
+                InputProps={{
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <Tooltip title="Scan IMEI Barcode with Camera">
+                        <IconButton size="small" edge="end" onClick={() => setImeiCamOpen(true)}>
+                          <Camera size={16} />
+                        </IconButton>
+                      </Tooltip>
+                    </InputAdornment>
+                  ),
+                }}
+              />
             </Grid>
             <Grid size={{ xs: 12 }}>
               <TextField label="Reported Problem" value={newJob.reportedProblem} onChange={(e) => setNewJob({ ...newJob, reportedProblem: e.target.value })} fullWidth required multiline rows={2} />
@@ -628,6 +649,17 @@ export const RepairsPage: React.FC = () => {
         open={Boolean(generatedInvoice)}
         invoice={generatedInvoice}
         onClose={() => setGeneratedInvoice(null)}
+      />
+
+      <CameraBarcodeDialog
+        open={imeiCamOpen}
+        onClose={() => setImeiCamOpen(false)}
+        title="Scan Repair Device IMEI"
+        onDetect={(raw) => {
+          const clean = formatImeiInput(raw);
+          setNewJob((j) => ({ ...j, imei: clean }));
+          showToast(`IMEI captured: ${clean}`, 'success');
+        }}
       />
     </Stack>
   );

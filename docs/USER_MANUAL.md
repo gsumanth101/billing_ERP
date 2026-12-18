@@ -71,7 +71,7 @@ MobileShop ERP works 100% offline, so both account signup and full credential re
 
 - **Product Photos**: Upload a product image when creating or editing any product; thumbnails appear in both Products and POS grids.
 - **Bulk Stock Upload**: Download the pre-formatted Excel/CSV template from **Products → Bulk Upload**, fill in products, stock quantities, and comma-separated IMEIs, and import them in one batch.
-- **Bulk IMEI / Serial Manager**: Open **IMEI Manager** from any product row (or **Inventory → IMEI / Serialized Devices**) to add multiple IMEIs line-by-line, mark defective devices, or bulk-remove unsold IMEIs safely.
+- **Bulk IMEI / Serial Manager & Camera IMEI Scanning**: Open **IMEI Manager** from any product row (or **Inventory → IMEI / Serialized Devices**) to scan IMEIs continuously using your webcam/USB camera (**Scan IMEIs with Camera**), scan with a USB barcode reader, or add/remove IMEIs in bulk. Camera IMEI scanning is also built directly into **Purchases** and **Mobile Servicing Intake**.
 - **Stock Exports**: Export your live catalog & stock valuation to **Excel** or **CSV**.
 
 ---

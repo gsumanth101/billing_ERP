@@ -91,7 +91,7 @@ describe('MobileShop ERP Frontend Components', () => {
     expect(screen.getByText('INV-2026-0042')).toBeInTheDocument();
   });
 
-  it('renders ImeiManagerDialog with bulk add tab', () => {
+  it('renders ImeiManagerDialog with bulk add tab and camera scan support', () => {
     renderWithProviders(
       <ImeiManagerDialog
         open
@@ -102,6 +102,7 @@ describe('MobileShop ERP Frontend Components', () => {
     expect(screen.getByText(/IMEI \/ Serial Bulk Manager/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /Bulk Add IMEIs/i }));
     expect(screen.getByLabelText(/IMEI \/ Serial Numbers/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Scan IMEIs with Camera/i })).toBeInTheDocument();
   });
 
   it('renders ShortcutsHelpDialog with key bindings and closes on button click', () => {

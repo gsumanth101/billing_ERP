@@ -20,7 +20,8 @@ import {
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CreditCard, Plus } from 'lucide-react';
+import { CreditCard, Camera, Plus } from 'lucide-react';
+import { formatImeiInput } from '@mobileshop/shared';
 import { apiClient } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { useToast } from '../components/ToastProvider';
@@ -28,6 +29,7 @@ import { NumberField } from '../components/NumberField';
 import { PageHeader } from '../components/PageHeader';
 import { DataColumn, DataTable } from '../components/DataTable';
 import { RecordDrawer } from '../components/RecordDrawer';
+import { CameraBarcodeDialog } from '../components/CameraBarcodeDialog';
 import { useShortcutListener } from '../utils/shortcuts';
 
 export const PurchasesPage: React.FC = () => {
@@ -50,6 +52,7 @@ export const PurchasesPage: React.FC = () => {
   const [drawerPurchase, setDrawerPurchase] = useState<any | null>(null);
   const [payPurchase, setPayPurchase] = useState<any | null>(null);
   const [payAmt, setPayAmt] = useState(0);
+  const [camItemIdx, setCamItemIdx] = useState<number | null>(null);
 
   const { data: purchases = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['purchases', branchId],
@@ -391,6 +394,19 @@ export const PurchasesPage: React.FC = () => {
                     </Grid>
                     {prod?.trackImei && (
                       <Grid size={{ xs: 12 }}>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.75}>
+                          <Typography variant="caption" color="text.secondary">
+                            Enter or scan {item.quantity} IMEI / Serial number(s)
+                          </Typography>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<Camera size={14} />}
+                            onClick={() => setCamItemIdx(idx)}
+                          >
+                            Scan IMEIs with Camera
+                          </Button>
+                        </Stack>
                         <TextField
                           size="small"
                           label={`IMEIs (${item.quantity} required, comma or newline separated)`}
@@ -457,6 +473,37 @@ export const PurchasesPage: React.FC = () => {
           <Button variant="contained" onClick={() => supplierPayMutation.mutate()}>Pay</Button>
         </DialogActions>
       </Dialog>
+
+      <CameraBarcodeDialog
+        open={camItemIdx !== null}
+        onClose={() => setCamItemIdx(null)}
+        defaultContinuous
+        title="Scan Purchase IMEIs with Camera"
+        onDetect={(raw) => {
+          if (camItemIdx === null) return;
+          const clean = formatImeiInput(raw);
+          if (!clean) return;
+          setItems((prev) => {
+            const copy = [...prev];
+            const target = copy[camItemIdx];
+            if (!target) return prev;
+            const existing = target.imeisText
+              .split(/[\r\n,;]+/)
+              .map((s) => s.trim().toUpperCase())
+              .filter(Boolean);
+            if (existing.includes(clean)) {
+              showToast(`IMEI ${clean} is already added to this item.`, 'warning');
+              return prev;
+            }
+            copy[camItemIdx] = {
+              ...target,
+              imeisText: target.imeisText.trim() ? `${target.imeisText.trim()}\n${clean}` : clean,
+            };
+            showToast(`Added IMEI: ${clean}`, 'success');
+            return copy;
+          });
+        }}
+      />
     </Stack>
   );
 };
