@@ -19,6 +19,9 @@ import { StatCard } from '../components/StatCard';
 import { DataTable, DataColumn } from '../components/DataTable';
 import { CommandPalette } from '../components/CommandPalette';
 import { CameraBarcodeDialog } from '../components/CameraBarcodeDialog';
+import { PosPage } from '../pages/PosPage';
+import { ToastProvider } from '../components/ToastProvider';
+import { usePosStore } from '../store/usePosStore';
 import { ShoppingCart } from 'lucide-react';
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -231,5 +234,38 @@ describe('MobileShop ERP Frontend Components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Submit/i }));
     expect(onDetect).toHaveBeenCalledWith('8901234567890');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports Full Billing Screen toggle, Background Camera toggle, and Clear All in PosPage', () => {
+    usePosStore.getState().addItem({
+      productId: 'p1',
+      name: 'Test Power Bank',
+      sku: 'PB-10K',
+      quantity: 2,
+      unitPrice: 1200,
+      originalPrice: 1200,
+      discountPercent: 0,
+      discountAmount: 0,
+      gstPercent: 18,
+      trackImei: false,
+      maxStock: 10,
+    });
+
+    renderWithProviders(
+      <ToastProvider>
+        <PosPage />
+      </ToastProvider>
+    );
+
+    expect(screen.getByRole('button', { name: /Background Camera: OFF/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Full Billing Screen/i })).toBeInTheDocument();
+    expect(screen.getByText('Test Power Bank')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Full Billing Screen/i }));
+    expect(screen.getByPlaceholderText(/Manual Product Entry/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear All/i }));
+    expect(usePosStore.getState().items).toHaveLength(0);
+    expect(screen.getByText(/Full Billing Screen Ready/i)).toBeInTheDocument();
   });
 });

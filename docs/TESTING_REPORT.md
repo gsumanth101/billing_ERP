@@ -7,7 +7,7 @@ All test suites ran and passed against the final v2.0.0 source code:
 | Suite | Command | Environment | Result |
 |---|---|---|---|
 | Shared Validation, Formatting & GST (`@mobileshop/shared`) | `npm run test:shared` | Vitest (`gst.test.ts`, `validation.test.ts`) | **8 / 8 passed** |
-| Frontend UI & Components (`@mobileshop/frontend`) | `npm run test:frontend` | Vitest + JSDOM (`components.test.tsx`) | **15 / 15 passed** |
+| Frontend UI & Components (`@mobileshop/frontend`) | `npm run test:frontend` | Vitest + JSDOM (`components.test.tsx`) | **16 / 16 passed** |
 | Desktop PostgreSQL Manager (`@mobileshop/desktop`) | `npm run test:desktop` | Vitest + Portable PG 16.8 (`postgresManager.test.ts`) | **2 / 2 passed** |
 | Backend API & DB Integration (`@mobileshop/backend`) | `npm run test:backend` | Vitest + Supertest + Portable PG 16.8 (`integration.test.ts`) | **10 / 10 passed** |
 

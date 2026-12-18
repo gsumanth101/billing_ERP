@@ -12,9 +12,11 @@
   - Semantic empty states distinguish between no created records, no search results, empty date ranges, and connection errors.
 - **Next-Gen Dashboard & Onboarding**:
   - Added personalized welcome banner, interactive **4-step Getting Started onboarding checklist** (dismissible and restorable), customizable dashboard widget toggles, `inventoryValue` & period-over-period growth KPIs, Recent Purchases, Outstanding Customers, and Stock Movement visualizations.
-- **New POS Capabilities (`GET /api/v1/pos/highlights`) & Camera + Hardware Barcode Scanning**:
-  - Added **Offline Camera Barcode & QR Scanner** (`CameraBarcodeDialog`, powered locally by `@zxing/browser` with Electron `media` permission handling) supporting both Single Scan and Continuous Multi-Scan via webcam or USB camera in **Billing / POS**, **Products**, **IMEI Manager (`Products` & `Inventory`)**, **Purchases**, and **Mobile Servicing Intake**.
-  - Added **Hardware Barcode Device Auto-Capture (`Barcode Device: Ready`)** alongside manual scanner input: rapid USB/Bluetooth HID barcode reader keystrokes automatically add items or append to the Multi-Scan queue even when the cursor isn't focused in the barcode box.
+- **New POS Capabilities (`GET /api/v1/pos/highlights`), Background Camera Reader & Adjustable Full Billing Screen**:
+  - Added **Background Camera QR & Barcode Reader (`Background Camera: ON/OFF`)** powered locally by `@zxing/browser` with instant first-attempt camera locking (`TRY_HARDER`, 720p constraints) — reads QR & barcodes continuously in the background with optional collapsible mini-preview and adds matching products/IMEIs directly into the Cart with zero modal interruption.
+  - Added **Offline Camera Scanner Dialog** (`CameraBarcodeDialog`) across **Products**, **IMEI Manager (`Products` & `Inventory`)**, **Purchases**, and **Mobile Servicing Intake**.
+  - Added **Hardware Barcode Device Auto-Capture (`Barcode Device: Ready`)** alongside manual barcode/product entry: rapid USB/Bluetooth HID barcode reader keystrokes add items straight into the bill even when the cursor isn't focused in the barcode box.
+  - Added **Adjustable Split View & Full Billing Screen**: drag the center divider (or pick `45/55`, `56/44`, `65/35` widths) in Split View, or switch to **Full Billing Screen** for a full-width invoice table with manual barcode entry, quick product autocomplete, **Clear All** cart reset, and streamlined customer/checkout controls.
   - Added **All / Favorites ★ / Recently Sold / Top Sellers** quick filter tabs, favorite star toggles on product cards, multi-barcode queue (`Scan Batch` / `Paste Barcodes`), and crisp zero-overlap card/checkout ergonomics.
 - **Visual Mobile Servicing Progress Tracker (`RepairsPage`)**:
   - Added a 9-step visual `Stepper` and chronological `statusHistory` timeline inside the slide-over inspection drawer alongside spare parts consumption and final GST service billing.

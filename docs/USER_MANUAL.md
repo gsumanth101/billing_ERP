@@ -55,10 +55,13 @@ MobileShop ERP works 100% offline, so both account signup and full credential re
 
 ## 4. Fast Billing / Point of Sale (`F2`)
 
-1. **USB / Bluetooth Barcode Scanner Device & Camera Reader**:
-   - **Hardware Barcode Device (`Barcode Device: Ready`)**: Plug in any USB or Bluetooth barcode reader — scans add directly to the bill (or Multi-Scan queue) whether the barcode input is focused or you are browsing the catalog.
-   - **Camera Barcode & QR Scanner (`Camera Scan`)**: Click the camera button on POS (or in the Product Barcode field) to scan 1D barcodes or 2D QR codes using your laptop webcam or USB camera — works 100% offline in both Single Scan and Continuous Multi-Scan modes.
-   - Or search manually by pressing `F3`.
+1. **Background Camera Reader, USB Barcode Device & Manual Entry**:
+   - **Background Camera (`Background Camera: ON`)**: Turn on once to read QR codes and 1D barcodes continuously in the background (with an optional **Hide/Show Preview** strip) — scanned products and IMEIs add directly into the Cart without blocking the screen.
+   - **Hardware Barcode Device (`Barcode Device: Ready`)**: Plug in any USB or Bluetooth barcode reader — scans add straight to the bill even when the barcode input is unfocused.
+   - **Manual Barcode / Product Entry**: Type any barcode/IMEI in the top scanner bar and press `Enter` (or click **Add**), or press `F3` to search/pick products.
+2. **Adjustable Split View, Full Billing Screen & Clear All**:
+   - Switch between **Split View** (drag the center divider or pick `45/55`, `56/44`, `65/35` width presets) and **Full Billing Screen** for a full-width invoice table with manual product entry.
+   - Click **Clear All** in the Current Bill header anytime to empty the cart and reset back to Walk-in Customer.
 2. **IMEI Tracking Control**: Toggle **IMEI Billing: ON / OFF** directly on the POS header (or in Settings). When ON, clicking a serialized phone prompts you to choose an in-stock IMEI; already-sold IMEIs cannot be resold.
 3. **Inline Customer Entry (`F4`)**: Type a customer's mobile number or name right on the bill. Matching customers appear as clickable chips; new numbers auto-register cleanly when finalizing the invoice.
 4. **Discounts & GST**: Apply item discounts or an invoice-level discount, switch between GST and Non-GST bills, and choose Tax-Inclusive or Tax-Exclusive pricing.

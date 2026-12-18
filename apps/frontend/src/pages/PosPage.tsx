@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
+  Autocomplete,
   Box,
   Button,
   Chip,
@@ -23,6 +25,8 @@ import {
   TableHead,
   TableRow,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from '@mui/material';
@@ -32,13 +36,19 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  Columns2,
+  Eye,
+  EyeOff,
   Flame,
   ListPlus,
+  Maximize2,
   Minus,
   PauseCircle,
   PlayCircle,
   Plus,
   Receipt,
+  RefreshCw,
+  RotateCcw,
   ScanBarcode,
   Search,
   Smartphone,
@@ -54,11 +64,33 @@ import { usePosStore } from '../store/usePosStore';
 import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { InvoicePreviewDialog } from '../components/InvoicePreviewDialog';
-import { CameraBarcodeDialog } from '../components/CameraBarcodeDialog';
 import { NumberField } from '../components/NumberField';
 import { TableSkeleton } from '../components/LoadingState';
 import { EmptyState } from '../components/EmptyState';
 import { isEditableElement, useShortcutListener } from '../utils/shortcuts';
+import { playScanBeep, useCameraBarcode } from '../utils/cameraScanner';
+
+const POS_SPLIT_STORAGE_KEY = 'mobileshop_pos_split_pct';
+const POS_VIEW_STORAGE_KEY = 'mobileshop_pos_view_mode';
+
+function readStoredNumber(key: string, fallback: number): number {
+  try {
+    const raw = window.localStorage?.getItem(key);
+    const num = Number(raw);
+    return Number.isFinite(num) && num >= 35 && num <= 72 ? num : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredViewMode(): 'split' | 'full' {
+  try {
+    const raw = window.localStorage?.getItem(POS_VIEW_STORAGE_KEY);
+    return raw === 'full' ? 'full' : 'split';
+  } catch {
+    return 'split';
+  }
+}
 
 export const PosPage: React.FC = () => {
   const qc = useQueryClient();
@@ -72,6 +104,13 @@ export const PosPage: React.FC = () => {
   const canCustomPrice = hasPermission(user?.permissions || [], PERMISSIONS.POS_CUSTOM_PRICE);
   const canDiscount = hasPermission(user?.permissions || [], PERMISSIONS.POS_DISCOUNT);
 
+  // Adjustable layout state
+  const [viewMode, setViewMode] = useState<'split' | 'full'>(readStoredViewMode);
+  const [splitPercent, setSplitPercent] = useState<number>(() => readStoredNumber(POS_SPLIT_STORAGE_KEY, 56));
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Search, scanner & background camera reader state
   const [search, setSearch] = useState('');
   const [scanInput, setScanInput] = useState('');
   const productSearchRef = useRef<HTMLInputElement | null>(null);
@@ -79,7 +118,10 @@ export const PosPage: React.FC = () => {
   const customerPhoneRef = useRef<HTMLInputElement | null>(null);
   const [scanning, setScanning] = useState(false);
   const [multiScanMode, setMultiScanMode] = useState(false);
-  const [cameraScanOpen, setCameraScanOpen] = useState(false);
+  const [bgCameraEnabled, setBgCameraEnabled] = useState(false);
+  const [showCamPreview, setShowCamPreview] = useState(true);
+  const [bgCameraDeviceId, setBgCameraDeviceId] = useState('');
+  const [lastBgScannedCode, setLastBgScannedCode] = useState('');
   const [scannerWedgeEnabled, setScannerWedgeEnabled] = useState(true);
   const [bulkScanOpen, setBulkScanOpen] = useState(false);
   const [bulkScanText, setBulkScanText] = useState('');
@@ -147,6 +189,42 @@ export const PosPage: React.FC = () => {
     }
   }, [customers]);
 
+  // Persist layout mode & adjustable split percentage
+  const handleViewModeChange = (_: unknown, next: 'split' | 'full' | null) => {
+    if (!next) return;
+    setViewMode(next);
+    try {
+      window.localStorage?.setItem(POS_VIEW_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  useEffect(() => {
+    if (!isDraggingSplit) return;
+    const onMove = (e: MouseEvent) => {
+      const rect = splitContainerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.round(Math.min(72, Math.max(35, pct)));
+      setSplitPercent(clamped);
+    };
+    const onUp = () => {
+      setIsDraggingSplit(false);
+      try {
+        window.localStorage?.setItem(POS_SPLIT_STORAGE_KEY, String(splitPercent));
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isDraggingSplit, splitPercent]);
+
   const matchingCustomers = useMemo(() => {
     const pq = inlinePhone.trim().toLowerCase();
     const nq = inlineName.trim().toLowerCase();
@@ -198,6 +276,15 @@ export const PosPage: React.FC = () => {
     });
   }, [cart.items, cart.isGst, cart.supplyType, cart.taxMode, cart.invoiceDiscountAmount, settings]);
 
+  const handleClearCartAll = () => {
+    const walkIn = customers.find((c: any) => c.isWalkIn);
+    cart.resetCart(walkIn?.id);
+    setInlinePhone('');
+    setInlineName('');
+    setInlineEmail('');
+    showToast('Cleared all items from the current bill.', 'info');
+  };
+
   const enqueueScannedCodes = async (rawCodes: string[]) => {
     const codes = rawCodes.map((c) => c.trim()).filter(Boolean);
     if (codes.length === 0) return;
@@ -245,7 +332,6 @@ export const PosPage: React.FC = () => {
             }
             continue;
           }
-          // Non-serialized or generic barcode match: merge & increment quantity dynamically
           const existingIdx = next.findIndex(
             (item) => item.status === 'READY' && item.product?.id === prod.id && !item.device && !(imeiBillingEnabled && prod.trackImei)
           );
@@ -358,6 +444,31 @@ export const PosPage: React.FC = () => {
     }
   };
 
+  const handleProductClick = (product: any) => {
+    if (product.stockQty <= 0) {
+      showToast(`${product.name} is out of stock.`, 'warning');
+      return;
+    }
+    if (imeiBillingEnabled && product.trackImei) {
+      setImeiPickerProduct(product);
+      return;
+    }
+    cart.addItem({
+      productId: product.id,
+      name: product.name,
+      sku: product.sku,
+      hsnSacCode: product.hsnCode,
+      quantity: 1,
+      unitPrice: Number(product.sellingPrice),
+      originalPrice: Number(product.sellingPrice),
+      discountPercent: 0,
+      discountAmount: 0,
+      gstPercent: Number(product.gstPercent),
+      trackImei: false,
+      maxStock: product.stockQty,
+    });
+  };
+
   const processScannedCode = async (rawCode: string, forceQueue = false) => {
     const raw = rawCode.trim();
     if (!raw) return;
@@ -393,26 +504,46 @@ export const PosPage: React.FC = () => {
         showToast(`Added ${product.name} (${device.imei1 || device.serialNumber})`, 'success');
       } else {
         handleProductClick(product);
+        if (!(imeiBillingEnabled && product.trackImei)) {
+          showToast(`Added ${product.name} to cart`, 'success');
+        }
       }
     } catch (err: any) {
-      showToast(err.message, 'error');
+      showToast(err.message || `No product found for code "${raw}"`, 'error');
     } finally {
       setScanning(false);
     }
   };
 
+  // Continuous Background Camera Reader (adds products directly into cart without popup opener!)
+  const bgCam = useCameraBarcode({
+    enabled: bgCameraEnabled,
+    deviceId: bgCameraDeviceId,
+    cooldownMs: 1500,
+    onDetect: (code) => {
+      setLastBgScannedCode(code);
+      void processScannedCode(code);
+    },
+  });
+
+  const handleManualBarcodeSubmit = async () => {
+    const raw = scanInput.trim();
+    if (!raw) return;
+    setScanInput('');
+    playScanBeep();
+    await processScannedCode(raw);
+  };
+
   const handleScan = async (e: React.KeyboardEvent) => {
     if (e.key !== 'Enter' || !scanInput.trim()) return;
     e.preventDefault();
-    const raw = scanInput.trim();
-    setScanInput('');
-    await processScannedCode(raw);
+    await handleManualBarcodeSubmit();
   };
 
   // Global USB / Bluetooth HID Barcode Scanner Device listener (works even when scanner box isn't focused)
   useEffect(() => {
     if (!scannerWedgeEnabled) return;
-    if (cameraScanOpen || bulkScanOpen || checkoutOpen || quickCustomerOpen || heldBillsOpen || Boolean(imeiPickerProduct)) {
+    if (bulkScanOpen || checkoutOpen || quickCustomerOpen || heldBillsOpen || Boolean(imeiPickerProduct)) {
       return;
     }
 
@@ -449,31 +580,6 @@ export const PosPage: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   });
-
-  const handleProductClick = (product: any) => {
-    if (product.stockQty <= 0) {
-      showToast(`${product.name} is out of stock.`, 'warning');
-      return;
-    }
-    if (imeiBillingEnabled && product.trackImei) {
-      setImeiPickerProduct(product);
-      return;
-    }
-    cart.addItem({
-      productId: product.id,
-      name: product.name,
-      sku: product.sku,
-      hsnSacCode: product.hsnCode,
-      quantity: 1,
-      unitPrice: Number(product.sellingPrice),
-      originalPrice: Number(product.sellingPrice),
-      discountPercent: 0,
-      discountAmount: 0,
-      gstPercent: Number(product.gstPercent),
-      trackImei: false,
-      maxStock: product.stockQty,
-    });
-  };
 
   const createCustomerMutation = useMutation({
     mutationFn: async () => (await apiClient.post('/customers', newCustomer)).data.data,
@@ -577,7 +683,7 @@ export const PosPage: React.FC = () => {
   useShortcutListener(
     {
       'product-search': () => productSearchRef.current?.focus(),
-      search: () => productSearchRef.current?.focus(),
+      search: () => scanInputRef.current?.focus(),
       'customer-search': () => customerPhoneRef.current?.focus(),
       'complete-invoice': () => {
         if (checkoutOpen) {
@@ -604,160 +710,512 @@ export const PosPage: React.FC = () => {
         setQuickCustomerOpen(false);
         setCheckoutOpen(false);
         setBulkScanOpen(false);
-        setCameraScanOpen(false);
       },
     },
     [checkoutOpen, cart.items.length, completedInvoice, checkoutMutation.isPending]
   );
 
-  return (
-    <Grid container spacing={2.5} sx={{ alignItems: 'flex-start' }}>
-      {/* Left: Catalog & Scanner */}
-      <Grid size={{ xs: 12, lg: 7 }} sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-        <GlassCard sx={{ p: 2 }}>
-          <Grid container spacing={1.25}>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                size="small"
-                inputRef={scanInputRef}
-                placeholder={
-                  multiScanMode
-                    ? 'Multi-Scan: scan barcodes one by one...'
-                    : 'Scan Barcode / IMEI & press Enter...'
-                }
-                value={scanInput}
-                onChange={(e) => setScanInput(e.target.value)}
-                onKeyDown={handleScan}
-                fullWidth
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      {scanning ? <CircularProgress size={16} /> : <Barcode size={18} />}
-                    </InputAdornment>
-                  ),
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <Tooltip title="Scan Barcode / QR using Camera">
-                        <IconButton size="small" onClick={() => setCameraScanOpen(true)} edge="end">
-                          <Camera size={17} />
-                        </IconButton>
-                      </Tooltip>
-                    </InputAdornment>
-                  ),
-                }}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                size="small"
-                inputRef={productSearchRef}
-                placeholder="Search products by name or SKU (F3)..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                fullWidth
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <Search size={18} />
-                    </InputAdornment>
-                  ),
-                }}
-              />
-            </Grid>
-          </Grid>
+  // Reusable Customer + Tax + Totals + Checkout Block
+  const renderCustomerAndSummary = (compact = false) => (
+    <Stack spacing={1.5}>
+      <Box sx={{ p: 1.25, borderRadius: 2, bgcolor: 'action.hover' }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+          <TextField
+            size="small"
+            inputRef={customerPhoneRef}
+            label="Mobile (F4)"
+            placeholder="Search / mobile..."
+            value={inlinePhone}
+            onChange={(e) => {
+              const val = e.target.value;
+              setInlinePhone(val);
+              cart.setInlineCustomer(inlineName, val, inlineEmail);
+            }}
+            fullWidth
+          />
+          <TextField
+            size="small"
+            label="Customer Name"
+            placeholder="Walk-in / Name..."
+            value={inlineName}
+            onChange={(e) => {
+              const val = e.target.value;
+              setInlineName(val);
+              cart.setInlineCustomer(val, inlinePhone, inlineEmail);
+            }}
+            fullWidth
+          />
+          <IconButton color="primary" onClick={() => setQuickCustomerOpen(true)} title="Full Customer Form" sx={{ flexShrink: 0 }}>
+            <UserPlus size={19} />
+          </IconButton>
+        </Stack>
 
-          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap mt={1.25}>
+        {cart.customerId && (
+          <Stack direction="row" justifyContent="space-between" alignItems="center" mt={0.75} flexWrap="wrap" gap={0.5}>
             <Chip
               size="small"
-              label="All Products"
-              color={quickFilter === 'ALL' ? 'primary' : 'default'}
-              onClick={() => setQuickFilter('ALL')}
-              clickable
-            />
-            <Chip
-              size="small"
-              icon={<Star size={13} />}
-              label={`Favorites (${favoriteProductIds.length})`}
-              color={quickFilter === 'FAVORITES' ? 'warning' : 'default'}
-              onClick={() => setQuickFilter('FAVORITES')}
-              clickable
-            />
-            <Chip
-              size="small"
-              icon={<Clock size={13} />}
-              label="Recently Sold"
-              color={quickFilter === 'RECENT' ? 'primary' : 'default'}
-              onClick={() => setQuickFilter('RECENT')}
-              clickable
-            />
-            <Chip
-              size="small"
-              icon={<Flame size={13} />}
-              label="Top Sellers"
-              color={quickFilter === 'FREQUENT' ? 'secondary' : 'default'}
-              onClick={() => setQuickFilter('FREQUENT')}
-              clickable
-            />
-          </Stack>
-
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={1.25}>
-            <Button
-              size="small"
-              variant="outlined"
               color="primary"
-              startIcon={<Camera size={15} />}
-              onClick={() => setCameraScanOpen(true)}
-            >
-              Camera Scan
-            </Button>
-            <Button
-              size="small"
-              variant={multiScanMode || scannedQueue.length > 0 ? 'contained' : 'outlined'}
-              color={multiScanMode || scannedQueue.length > 0 ? 'primary' : 'inherit'}
-              startIcon={<ListPlus size={15} />}
-              onClick={() => {
-                setMultiScanMode((m) => !m);
-                setTimeout(() => scanInputRef.current?.focus(), 40);
-              }}
-            >
-              Multi-Scan{scannedQueue.length > 0 ? ` (${scannedQueue.length})` : ''}
-            </Button>
-            <Button size="small" variant="outlined" onClick={() => setBulkScanOpen(true)}>
-              Paste Barcodes
-            </Button>
-            <Tooltip title="USB/Bluetooth barcode scanners work anytime even when the barcode input is unfocused">
-              <Chip
-                size="small"
-                icon={<ScanBarcode size={13} />}
-                label={scannerWedgeEnabled ? 'Barcode Device: Ready' : 'Barcode Device: Manual'}
-                color={scannerWedgeEnabled ? 'success' : 'default'}
-                variant="outlined"
-                onClick={() => setScannerWedgeEnabled((v) => !v)}
-                clickable
-              />
-            </Tooltip>
-            <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
-            <Chip
-              size="small"
-              label="All Categories"
-              color={selectedCategoryId === 'ALL' ? 'primary' : 'default'}
-              onClick={() => setSelectedCategoryId('ALL')}
-              clickable
+              variant="outlined"
+              icon={<UserCheck size={13} />}
+              label={`Selected: ${cart.customerName}${cart.customerMobile && cart.customerMobile !== '0000000000' ? ` (${cart.customerMobile})` : ''}`}
             />
-            {categories.map((cat: any) => (
-              <Chip
+            {!customers.find((c: any) => c.id === cart.customerId)?.isWalkIn && (
+              <Button
                 size="small"
-                key={cat.id}
-                label={cat.name}
-                color={selectedCategoryId === cat.id ? 'primary' : 'default'}
-                onClick={() => setSelectedCategoryId(cat.id)}
+                onClick={() => {
+                  const walkIn = customers.find((c: any) => c.isWalkIn);
+                  if (walkIn) cart.setCustomer(walkIn.id, walkIn.name, walkIn.mobile, '');
+                  setInlineName('');
+                  setInlinePhone('');
+                  setInlineEmail('');
+                }}
+              >
+                Reset Walk-in
+              </Button>
+            )}
+          </Stack>
+        )}
+
+        {!cart.customerId && (inlinePhone.trim() || inlineName.trim()) && (
+          <Typography variant="caption" color="primary.main" display="block" mt={0.5}>
+            {matchingCustomers.length > 0
+              ? 'Click an existing customer below or continue to create new on checkout:'
+              : 'New customer will be auto-saved with this bill on checkout.'}
+          </Typography>
+        )}
+
+        {matchingCustomers.length > 0 && !cart.customerId && (
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" mt={0.75}>
+            {matchingCustomers.map((c: any) => (
+              <Chip
+                key={c.id}
+                size="small"
+                color="primary"
+                label={`${c.name} • ${c.mobile}`}
+                onClick={() => {
+                  cart.setCustomer(c.id, c.name, c.mobile, c.email || '');
+                  setInlineName(c.name);
+                  setInlinePhone(c.mobile);
+                  setInlineEmail(c.email || '');
+                }}
                 clickable
               />
             ))}
           </Stack>
+        )}
+      </Box>
 
+      {/* Tax & IMEI Billing Switches */}
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap justifyContent="space-between">
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          <FormControlLabel
+            control={<Switch size="small" checked={cart.isGst} onChange={(e) => cart.setIsGst(e.target.checked)} />}
+            label="GST Bill"
+          />
+          <FormControlLabel
+            control={
+              <Switch
+                size="small"
+                checked={imeiBillingEnabled}
+                disabled={!canManageSettings}
+                onChange={async () => {
+                  if (!canManageSettings) return;
+                  try {
+                    const res = await apiClient.put('/settings', { enableImeiTracking: !imeiBillingEnabled });
+                    setSettings(res.data.data);
+                    showToast(`IMEI billing enforcement ${!imeiBillingEnabled ? 'enabled' : 'disabled'}.`, 'info');
+                  } catch (err: any) {
+                    showToast(err.message, 'error');
+                  }
+                }}
+              />
+            }
+            label="IMEI Required"
+          />
+        </Stack>
+        {cart.isGst && (
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <TextField
+              select
+              size="small"
+              value={cart.supplyType}
+              onChange={(e) => cart.setSupplyType(e.target.value as any)}
+              sx={{ minWidth: 112 }}
+            >
+              <MenuItem value="INTRA_STATE">CGST+SGST</MenuItem>
+              <MenuItem value="INTER_STATE">IGST</MenuItem>
+            </TextField>
+            <TextField
+              select
+              size="small"
+              value={cart.taxMode}
+              onChange={(e) => cart.setTaxMode(e.target.value as any)}
+              sx={{ minWidth: 108 }}
+            >
+              <MenuItem value="INCLUSIVE">Inclusive</MenuItem>
+              <MenuItem value="EXCLUSIVE">Exclusive</MenuItem>
+            </TextField>
+          </Stack>
+        )}
+      </Stack>
+
+      <Divider />
+
+      <Stack spacing={0.75}>
+        {canDiscount && (
+          <NumberField
+            size="small"
+            label="Invoice Discount"
+            placeholder="0"
+            value={cart.invoiceDiscountAmount}
+            onValueChange={(v) => cart.setInvoiceDiscountAmount(v)}
+          />
+        )}
+        <Stack direction="row" justifyContent="space-between">
+          <Typography variant="body2" color="text.secondary">
+            Subtotal ({cart.items.reduce((s, i) => s + i.quantity, 0)} units)
+          </Typography>
+          <Typography variant="body2" className="tabular-nums">{currency}{totals.subtotal.toFixed(2)}</Typography>
+        </Stack>
+        {totals.totalDiscount > 0 && (
+          <Stack direction="row" justifyContent="space-between">
+            <Typography variant="body2" color="success.main">Discount</Typography>
+            <Typography variant="body2" color="success.main" className="tabular-nums">-{currency}{totals.totalDiscount.toFixed(2)}</Typography>
+          </Stack>
+        )}
+        {cart.isGst && (
+          <Stack direction="row" justifyContent="space-between">
+            <Typography variant="body2" color="text.secondary">
+              GST ({cart.supplyType === 'INTER_STATE' ? 'IGST' : 'CGST+SGST'})
+            </Typography>
+            <Typography variant="body2" className="tabular-nums">{currency}{totals.taxTotal.toFixed(2)}</Typography>
+          </Stack>
+        )}
+        <Stack direction="row" justifyContent="space-between" alignItems="center" pt={0.5}>
+          <Typography variant={compact ? 'h6' : 'h5'} fontWeight={700}>Grand Total</Typography>
+          <Typography variant={compact ? 'h5' : 'h4'} color="primary.main" className="tabular-nums" fontWeight={800}>
+            {currency}{totals.grandTotal.toFixed(2)}
+          </Typography>
+        </Stack>
+        <Button
+          variant="contained"
+          size="large"
+          startIcon={<Receipt size={18} />}
+          disabled={cart.items.length === 0}
+          onClick={openCheckout}
+          fullWidth
+        >
+          Checkout &amp; Generate Bill (F9)
+        </Button>
+      </Stack>
+    </Stack>
+  );
+
+  // Cart Header Toolbar (shared by Split View & Full Billing Screen)
+  const renderCartHeader = () => (
+    <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap gap={1}>
+      <Stack direction="row" spacing={1} alignItems="center">
+        <Typography variant="h6">Current Bill</Typography>
+        {cart.items.length > 0 && (
+          <Chip size="small" color="primary" label={`${cart.items.length} line${cart.items.length === 1 ? '' : 's'}`} />
+        )}
+      </Stack>
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<PlayCircle size={15} />}
+          onClick={() => setHeldBillsOpen(true)}
+        >
+          Held ({heldBills.length})
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={holdBillMutation.isPending ? <CircularProgress size={14} /> : <PauseCircle size={15} />}
+          disabled={cart.items.length === 0 || holdBillMutation.isPending}
+          onClick={() => holdBillMutation.mutate()}
+        >
+          Hold
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          color="error"
+          startIcon={<RotateCcw size={15} />}
+          disabled={cart.items.length === 0 && cart.customerName === 'Walk-in Customer' && !inlinePhone && !inlineName}
+          onClick={handleClearCartAll}
+        >
+          Clear All
+        </Button>
+      </Stack>
+    </Stack>
+  );
+
+  return (
+    <Stack spacing={2}>
+      {/* Unified Top Scanner, Background Camera, USB Device & Layout Controls Bar */}
+      <GlassCard sx={{ p: 2 }}>
+        <Stack spacing={1.5}>
+          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} alignItems={{ lg: 'center' }} justifyContent="space-between">
+            {/* Barcode / QR / IMEI Entry + Manual Search */}
+            <Grid container spacing={1.25} sx={{ flex: 1 }}>
+              <Grid size={{ xs: 12, md: viewMode === 'full' ? 6 : 6 }}>
+                <TextField
+                  size="small"
+                  inputRef={scanInputRef}
+                  placeholder={
+                    multiScanMode
+                      ? 'Multi-Scan: scan or type barcodes/IMEIs & Enter...'
+                      : 'Scan or enter Barcode / QR / IMEI & press Enter...'
+                  }
+                  value={scanInput}
+                  onChange={(e) => setScanInput(e.target.value)}
+                  onKeyDown={handleScan}
+                  fullWidth
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        {scanning ? <CircularProgress size={16} /> : <Barcode size={18} />}
+                      </InputAdornment>
+                    ),
+                    endAdornment: scanInput.trim() ? (
+                      <InputAdornment position="end">
+                        <Button size="small" variant="contained" onClick={() => void handleManualBarcodeSubmit()} sx={{ py: 0.25, px: 1.25 }}>
+                          Add
+                        </Button>
+                      </InputAdornment>
+                    ) : undefined,
+                  }}
+                />
+              </Grid>
+
+              <Grid size={{ xs: 12, md: viewMode === 'full' ? 6 : 6 }}>
+                {viewMode === 'full' ? (
+                  <Autocomplete
+                    size="small"
+                    options={products}
+                    getOptionLabel={(p: any) => `${p.name} (${p.sku}${p.barcode ? ` • ${p.barcode}` : ''}) — ${currency}${Number(p.sellingPrice)}`}
+                    onChange={(_e, prod) => {
+                      if (prod) {
+                        handleProductClick(prod);
+                      }
+                    }}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        inputRef={productSearchRef}
+                        placeholder="Manual Product Entry: search by name, SKU, or barcode (F3)..."
+                      />
+                    )}
+                    value={null}
+                    blurOnSelect
+                  />
+                ) : (
+                  <TextField
+                    size="small"
+                    inputRef={productSearchRef}
+                    placeholder="Filter catalog products by name or SKU (F3)..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    fullWidth
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <Search size={18} />
+                        </InputAdornment>
+                      ),
+                    }}
+                  />
+                )}
+              </Grid>
+            </Grid>
+
+            {/* Adjustable Screen Mode Switcher */}
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={viewMode}
+              onChange={handleViewModeChange}
+              sx={{ flexShrink: 0 }}
+            >
+              <ToggleButton value="split">
+                <Stack direction="row" spacing={0.75} alignItems="center">
+                  <Columns2 size={15} />
+                  <span>Split View</span>
+                </Stack>
+              </ToggleButton>
+              <ToggleButton value="full">
+                <Stack direction="row" spacing={0.75} alignItems="center">
+                  <Maximize2 size={15} />
+                  <span>Full Billing Screen</span>
+                </Stack>
+              </ToggleButton>
+            </ToggleButtonGroup>
+          </Stack>
+
+          {/* Scanner Device + Background Camera Reader + Multi-Scan Toolbar */}
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap justifyContent="space-between">
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Button
+                size="small"
+                variant={bgCameraEnabled ? 'contained' : 'outlined'}
+                color={bgCameraEnabled ? 'success' : 'primary'}
+                startIcon={<Camera size={15} />}
+                onClick={() => setBgCameraEnabled((v) => !v)}
+              >
+                {bgCameraEnabled ? 'Background Camera: ON' : 'Background Camera: OFF'}
+              </Button>
+
+              {bgCameraEnabled && (
+                <>
+                  <Chip
+                    size="small"
+                    color={bgCam.cameraActive ? 'success' : bgCam.cameraError ? 'error' : 'default'}
+                    label={bgCam.cameraActive ? 'Reading in Background' : bgCam.cameraError ? 'Camera Error' : 'Starting Camera...'}
+                    variant="outlined"
+                  />
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={showCamPreview ? <EyeOff size={14} /> : <Eye size={14} />}
+                    onClick={() => setShowCamPreview((v) => !v)}
+                  >
+                    {showCamPreview ? 'Hide Preview' : 'Show Preview'}
+                  </Button>
+                  {bgCam.devices.length > 1 && (
+                    <TextField
+                      select
+                      size="small"
+                      value={bgCam.activeDeviceId}
+                      onChange={(e) => setBgCameraDeviceId(e.target.value)}
+                      sx={{ minWidth: 170 }}
+                    >
+                      {bgCam.devices.map((d, idx) => (
+                        <MenuItem key={d.deviceId || idx} value={d.deviceId}>
+                          {d.label || `Camera ${idx + 1}`}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                  )}
+                  <IconButton size="small" onClick={bgCam.restart} title="Restart Camera">
+                    <RefreshCw size={14} />
+                  </IconButton>
+                </>
+              )}
+
+              <Tooltip title="USB/Bluetooth barcode scanners work anytime even when the barcode input is unfocused">
+                <Chip
+                  size="small"
+                  icon={<ScanBarcode size={13} />}
+                  label={scannerWedgeEnabled ? 'Barcode Device: Ready' : 'Barcode Device: Manual'}
+                  color={scannerWedgeEnabled ? 'success' : 'default'}
+                  variant="outlined"
+                  onClick={() => setScannerWedgeEnabled((v) => !v)}
+                  clickable
+                />
+              </Tooltip>
+
+              <Button
+                size="small"
+                variant={multiScanMode || scannedQueue.length > 0 ? 'contained' : 'outlined'}
+                color={multiScanMode || scannedQueue.length > 0 ? 'primary' : 'inherit'}
+                startIcon={<ListPlus size={15} />}
+                onClick={() => {
+                  setMultiScanMode((m) => !m);
+                  setTimeout(() => scanInputRef.current?.focus(), 40);
+                }}
+              >
+                Multi-Scan{scannedQueue.length > 0 ? ` (${scannedQueue.length})` : ''}
+              </Button>
+
+              <Button size="small" variant="outlined" onClick={() => setBulkScanOpen(true)}>
+                Paste Barcodes
+              </Button>
+            </Stack>
+
+            {viewMode === 'split' && (
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ display: { xs: 'none', lg: 'flex' } }}>
+                <Typography variant="caption" color="text.secondary">Width:</Typography>
+                {[45, 56, 65].map((pct) => (
+                  <Chip
+                    key={pct}
+                    size="small"
+                    variant={Math.abs(splitPercent - pct) <= 3 ? 'filled' : 'outlined'}
+                    color={Math.abs(splitPercent - pct) <= 3 ? 'primary' : 'default'}
+                    label={`${pct}/${100 - pct}`}
+                    onClick={() => {
+                      setSplitPercent(pct);
+                      try {
+                        window.localStorage?.setItem(POS_SPLIT_STORAGE_KEY, String(pct));
+                      } catch {}
+                    }}
+                    clickable
+                  />
+                ))}
+              </Stack>
+            )}
+          </Stack>
+
+          {/* Background Camera Video Surface (stays mounted in DOM for instant background decoding even when preview hidden) */}
+          {bgCameraEnabled && (
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1.5,
+                p: showCamPreview || bgCam.cameraError ? 1.25 : 0,
+                borderRadius: 2,
+                bgcolor: showCamPreview || bgCam.cameraError ? 'action.hover' : 'transparent',
+                border: showCamPreview || bgCam.cameraError ? '1px solid' : 'none',
+                borderColor: 'divider',
+              }}
+            >
+              <Box
+                sx={{
+                  width: showCamPreview ? 156 : 4,
+                  height: showCamPreview ? 88 : 4,
+                  opacity: showCamPreview ? 1 : 0,
+                  overflow: 'hidden',
+                  borderRadius: 1.5,
+                  bgcolor: '#0B1120',
+                  position: 'relative',
+                  flexShrink: 0,
+                  pointerEvents: 'none',
+                }}
+              >
+                <video
+                  ref={bgCam.videoRef}
+                  muted
+                  playsInline
+                  autoPlay
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              </Box>
+              {(showCamPreview || bgCam.cameraError) && (
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  {bgCam.cameraError ? (
+                    <Alert severity="warning" sx={{ py: 0.25 }}>
+                      {bgCam.cameraError}
+                    </Alert>
+                  ) : (
+                    <Stack spacing={0.25}>
+                      <Typography variant="caption" fontWeight={700}>
+                        Background QR &amp; Barcode Reader Active — Detected products add directly to your Cart
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Hold any product barcode, QR label, or IMEI box in front of your camera.{lastBgScannedCode ? ` Last scan: ${lastBgScannedCode}` : ''}
+                      </Typography>
+                    </Stack>
+                  )}
+                </Box>
+              )}
+            </Box>
+          )}
+
+          {/* Dynamic Multi-Scan Queue Drawer */}
           {(multiScanMode || scannedQueue.length > 0) && (
-            <Box mt={1.5} p={1.5} borderRadius={2} border="1px solid" borderColor="primary.light" bgcolor="action.hover">
+            <Box p={1.5} borderRadius={2} border="1px solid" borderColor="primary.light" bgcolor="action.hover">
               <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Typography variant="subtitle2" fontWeight={700}>
@@ -788,10 +1246,10 @@ export const PosPage: React.FC = () => {
 
               {scannedQueue.length === 0 ? (
                 <Typography variant="caption" color="text.secondary">
-                  Scan barcodes repeatedly with your barcode reader (auto-Enter) or click &quot;Paste List&quot; to build a dynamic multi-product batch before adding to the bill.
+                  Scan barcodes repeatedly with your camera, USB barcode reader, or click &quot;Paste Barcodes&quot; to queue multiple items before adding to the bill.
                 </Typography>
               ) : (
-                <TableContainer sx={{ maxHeight: 220, overflowY: 'auto' }}>
+                <TableContainer sx={{ maxHeight: 200, overflowY: 'auto' }}>
                   <Table size="small">
                     <TableHead>
                       <TableRow>
@@ -902,417 +1360,448 @@ export const PosPage: React.FC = () => {
               )}
             </Box>
           )}
-        </GlassCard>
+        </Stack>
+      </GlassCard>
 
-        <Box sx={{ maxHeight: { lg: 'calc(100vh - 340px)' }, overflowY: 'auto', pr: 0.5 }}>
-          {productsLoading ? (
-            <GlassCard><TableSkeleton rows={5} /></GlassCard>
-          ) : filteredProducts.length === 0 ? (
-            <GlassCard>
-              <EmptyState
-                reason={search ? 'no-search' : 'no-records'}
-                illustration="products"
-                title={search ? `No products match "${search}"` : 'No matching products'}
-                description={
-                  quickFilter === 'FAVORITES'
-                    ? 'Star your fast-moving products using the ★ icon on any product card.'
-                    : 'Try clearing your category filter or search term.'
-                }
-                actionLabel="Show All Products"
-                onAction={() => {
-                  setSearch('');
-                  setSelectedCategoryId('ALL');
-                  setQuickFilter('ALL');
-                }}
-                compact
-              />
+      {/* FULL BILLING SCREEN MODE */}
+      {viewMode === 'full' ? (
+        <Grid container spacing={2.5} sx={{ alignItems: 'flex-start' }}>
+          <Grid size={{ xs: 12, lg: 8 }} sx={{ minWidth: 0 }}>
+            <GlassCard sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+              {renderCartHeader()}
+
+              {cart.items.length === 0 ? (
+                <EmptyState
+                  illustration="pos"
+                  title="Full Billing Screen Ready"
+                  description="Use Background Camera, a USB Barcode Reader, manual barcode entry, or product search above to bill items immediately."
+                />
+              ) : (
+                <TableContainer sx={{ maxHeight: 'calc(100vh - 340px)', minHeight: 280 }}>
+                  <Table size="small" stickyHeader>
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>#</TableCell>
+                        <TableCell>Product / IMEI</TableCell>
+                        <TableCell align="center">Quantity</TableCell>
+                        <TableCell align="right">Unit Price</TableCell>
+                        {canDiscount && <TableCell align="right">Discount</TableCell>}
+                        <TableCell align="right">GST %</TableCell>
+                        <TableCell align="right">Line Total</TableCell>
+                        <TableCell align="right">Remove</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {cart.items.map((item, idx) => (
+                        <TableRow key={item.key} hover>
+                          <TableCell className="tabular-nums">{idx + 1}</TableCell>
+                          <TableCell sx={{ minWidth: 180 }}>
+                            <Typography variant="body2" fontWeight={600}>
+                              {item.name}
+                            </Typography>
+                            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
+                              {item.sku && (
+                                <Typography variant="caption" color="text.secondary">
+                                  {item.sku}
+                                </Typography>
+                              )}
+                              {item.imeiLabel && (
+                                <Chip size="small" color="primary" variant="outlined" label={`IMEI: ${item.imeiLabel}`} sx={{ height: 20, fontSize: '0.68rem' }} />
+                              )}
+                            </Stack>
+                          </TableCell>
+                          <TableCell align="center">
+                            <Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center">
+                              <IconButton
+                                size="small"
+                                disabled={item.trackImei || item.quantity <= 1}
+                                onClick={() => cart.updateQty(item.key, item.quantity - 1)}
+                              >
+                                <Minus size={14} />
+                              </IconButton>
+                              <NumberField
+                                size="small"
+                                allowDecimal={false}
+                                min={1}
+                                disabled={item.trackImei}
+                                value={item.quantity}
+                                onValueChange={(v) => cart.updateQty(item.key, Math.max(1, v))}
+                                sx={{ width: 62 }}
+                              />
+                              <IconButton
+                                size="small"
+                                disabled={item.trackImei || item.quantity >= item.maxStock}
+                                onClick={() => cart.updateQty(item.key, item.quantity + 1)}
+                              >
+                                <Plus size={14} />
+                              </IconButton>
+                            </Stack>
+                          </TableCell>
+                          <TableCell align="right">
+                            <NumberField
+                              size="small"
+                              disabled={!canCustomPrice}
+                              value={item.unitPrice}
+                              onValueChange={(v) => cart.updatePrice(item.key, v)}
+                              sx={{ width: 105 }}
+                            />
+                          </TableCell>
+                          {canDiscount && (
+                            <TableCell align="right">
+                              <NumberField
+                                size="small"
+                                value={item.discountAmount}
+                                onValueChange={(v) => cart.updateDiscount(item.key, v)}
+                                sx={{ width: 85 }}
+                              />
+                            </TableCell>
+                          )}
+                          <TableCell align="right" className="tabular-nums">
+                            {item.gstPercent}%
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="subtitle2" fontWeight={700} className="tabular-nums">
+                              {currency}{(item.quantity * item.unitPrice - item.discountAmount).toFixed(2)}
+                            </Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <IconButton size="small" color="error" onClick={() => cart.removeItem(item.key)}>
+                              <Trash2 size={15} />
+                            </IconButton>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
             </GlassCard>
-          ) : (
-            <Grid container spacing={1.5}>
-              {filteredProducts.map((p: any) => {
-                const outOfStock = p.stockQty <= 0;
-                const isFav = favoriteProductIds.includes(p.id);
-                return (
-                  <Grid key={p.id} size={{ xs: 6, sm: 4, md: 4, xl: 3 }}>
-                    <GlassCard
-                      onClick={() => handleProductClick(p)}
-                      sx={{
-                        p: 1.5,
-                        position: 'relative',
-                        cursor: outOfStock ? 'not-allowed' : 'pointer',
-                        opacity: outOfStock ? 0.55 : 1,
-                        height: '100%',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        justifyContent: 'space-between',
-                        transition: 'transform 150ms ease, border-color 150ms ease',
-                        '&:hover': outOfStock ? {} : { transform: 'translateY(-2px)', borderColor: 'primary.main' },
-                      }}
-                    >
-                      <IconButton
-                        size="small"
-                        aria-label="Toggle favorite"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFavoriteProduct(p.id);
-                        }}
-                        sx={{
-                          position: 'absolute',
-                          top: 6,
-                          right: 6,
-                          bgcolor: 'background.paper',
-                          boxShadow: 1,
-                          zIndex: 2,
-                          color: isFav ? '#F59E0B' : 'text.secondary',
-                        }}
-                      >
-                        <Star size={13} fill={isFav ? '#F59E0B' : 'none'} />
-                      </IconButton>
-                      <Box>
-                        {p.imageUrl ? (
-                          <Box
-                            component="img"
-                            src={resolveAssetUrl(p.imageUrl)}
-                            alt={p.name}
-                            sx={{ width: '100%', height: 76, objectFit: 'cover', borderRadius: 2, mb: 1 }}
-                          />
-                        ) : (
-                          <Box
-                            sx={{
-                              height: 60,
-                              borderRadius: 2,
-                              bgcolor: 'action.hover',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              mb: 1,
-                              color: 'primary.main',
-                            }}
-                          >
-                            <Smartphone size={24} />
-                          </Box>
-                        )}
-                        <Typography variant="body2" fontWeight={600} sx={{ lineHeight: 1.25, mb: 0.5 }}>
-                          {p.name}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" display="block">
-                          {p.sku}
-                        </Typography>
-                      </Box>
+          </Grid>
 
-                      <Stack direction="row" justifyContent="space-between" alignItems="center" mt={1}>
-                        <Typography variant="subtitle2" color="primary.main" className="tabular-nums">
-                          {currency}{Number(p.sellingPrice).toLocaleString('en-IN')}
-                        </Typography>
-                        <Chip
-                          size="small"
-                          label={outOfStock ? 'Out' : `${p.stockQty}`}
-                          color={outOfStock ? 'error' : p.stockQty <= p.minStockThreshold ? 'warning' : 'success'}
-                        />
-                      </Stack>
-                    </GlassCard>
-                  </Grid>
-                );
-              })}
-            </Grid>
-          )}
-        </Box>
-      </Grid>
-
-      {/* Right: Cart & Inline Customer Billing Summary */}
-      <Grid size={{ xs: 12, lg: 5 }} sx={{ minWidth: 0 }}>
-        <GlassCard sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap gap={1}>
-            <Typography variant="h6">Current Bill</Typography>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<PlayCircle size={15} />}
-                onClick={() => setHeldBillsOpen(true)}
-              >
-                Held ({heldBills.length})
-              </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={holdBillMutation.isPending ? <CircularProgress size={14} /> : <PauseCircle size={15} />}
-                disabled={cart.items.length === 0 || holdBillMutation.isPending}
-                onClick={() => holdBillMutation.mutate()}
-              >
-                Hold
-              </Button>
-            </Stack>
-          </Stack>
-
-          {/* Inline Customer Search / Direct Add (Phone + Name right in billing) */}
-          <Box sx={{ p: 1.25, borderRadius: 2, bgcolor: 'action.hover' }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-              <TextField
-                size="small"
-                inputRef={customerPhoneRef}
-                label="Mobile (F4)"
-                placeholder="Search / mobile..."
-                value={inlinePhone}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setInlinePhone(val);
-                  cart.setInlineCustomer(inlineName, val, inlineEmail);
-                }}
-                fullWidth
-              />
-              <TextField
-                size="small"
-                label="Customer Name"
-                placeholder="Walk-in / Name..."
-                value={inlineName}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setInlineName(val);
-                  cart.setInlineCustomer(val, inlinePhone, inlineEmail);
-                }}
-                fullWidth
-              />
-              <IconButton color="primary" onClick={() => setQuickCustomerOpen(true)} title="Full Customer Form" sx={{ flexShrink: 0 }}>
-                <UserPlus size={19} />
-              </IconButton>
-            </Stack>
-
-            {cart.customerId && (
-              <Stack direction="row" justifyContent="space-between" alignItems="center" mt={0.75}>
+          <Grid size={{ xs: 12, lg: 4 }} sx={{ minWidth: 0 }}>
+            <GlassCard sx={{ p: 2.25 }}>{renderCustomerAndSummary(false)}</GlassCard>
+          </Grid>
+        </Grid>
+      ) : (
+        /* ADJUSTABLE SPLIT VIEW MODE */
+        <Box
+          ref={splitContainerRef}
+          sx={{
+            display: 'flex',
+            flexDirection: { xs: 'column', lg: 'row' },
+            gap: { xs: 2.5, lg: 0 },
+            alignItems: 'stretch',
+            userSelect: isDraggingSplit ? 'none' : 'auto',
+          }}
+        >
+          {/* Left: Catalog Grid */}
+          <Box
+            sx={{
+              width: { xs: '100%', lg: `${splitPercent}%` },
+              minWidth: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 1.5,
+            }}
+          >
+            <GlassCard sx={{ p: 1.5 }}>
+              <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
                 <Chip
                   size="small"
-                  color="primary"
-                  variant="outlined"
-                  icon={<UserCheck size={13} />}
-                  label={`Selected: ${cart.customerName}${cart.customerMobile && cart.customerMobile !== '0000000000' ? ` (${cart.customerMobile})` : ''}`}
+                  label="All Products"
+                  color={quickFilter === 'ALL' ? 'primary' : 'default'}
+                  onClick={() => setQuickFilter('ALL')}
+                  clickable
                 />
-                {!customers.find((c: any) => c.id === cart.customerId)?.isWalkIn && (
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      const walkIn = customers.find((c: any) => c.isWalkIn);
-                      if (walkIn) cart.setCustomer(walkIn.id, walkIn.name, walkIn.mobile, '');
-                      setInlineName('');
-                      setInlinePhone('');
-                      setInlineEmail('');
-                    }}
-                  >
-                    Reset Walk-in
-                  </Button>
-                )}
-              </Stack>
-            )}
-
-            {!cart.customerId && (inlinePhone.trim() || inlineName.trim()) && (
-              <Typography variant="caption" color="primary.main" display="block" mt={0.5}>
-                {matchingCustomers.length > 0
-                  ? 'Click an existing customer below or continue to create new on checkout:'
-                  : 'New customer will be auto-saved with this bill on checkout.'}
-              </Typography>
-            )}
-
-            {matchingCustomers.length > 0 && !cart.customerId && (
-              <Stack direction="row" spacing={0.75} flexWrap="wrap" mt={0.75}>
-                {matchingCustomers.map((c: any) => (
+                <Chip
+                  size="small"
+                  icon={<Star size={13} />}
+                  label={`Favorites (${favoriteProductIds.length})`}
+                  color={quickFilter === 'FAVORITES' ? 'warning' : 'default'}
+                  onClick={() => setQuickFilter('FAVORITES')}
+                  clickable
+                />
+                <Chip
+                  size="small"
+                  icon={<Clock size={13} />}
+                  label="Recently Sold"
+                  color={quickFilter === 'RECENT' ? 'primary' : 'default'}
+                  onClick={() => setQuickFilter('RECENT')}
+                  clickable
+                />
+                <Chip
+                  size="small"
+                  icon={<Flame size={13} />}
+                  label="Top Sellers"
+                  color={quickFilter === 'FREQUENT' ? 'secondary' : 'default'}
+                  onClick={() => setQuickFilter('FREQUENT')}
+                  clickable
+                />
+                <Divider orientation="vertical" flexItem sx={{ mx: 0.25 }} />
+                <Chip
+                  size="small"
+                  label="All Categories"
+                  color={selectedCategoryId === 'ALL' ? 'primary' : 'default'}
+                  onClick={() => setSelectedCategoryId('ALL')}
+                  clickable
+                />
+                {categories.map((cat: any) => (
                   <Chip
-                    key={c.id}
                     size="small"
-                    color="success"
+                    key={cat.id}
+                    label={cat.name}
+                    color={selectedCategoryId === cat.id ? 'primary' : 'default'}
+                    onClick={() => setSelectedCategoryId(cat.id)}
                     clickable
-                    label={`${c.name} (${c.mobile})`}
-                    onClick={() => {
-                      cart.setCustomer(c.id, c.name, c.mobile, c.email || '');
-                      setInlineName(c.name);
-                      setInlinePhone(c.mobile);
-                      setInlineEmail(c.email || '');
-                    }}
                   />
                 ))}
               </Stack>
-            )}
+            </GlassCard>
+
+            <Box sx={{ maxHeight: { lg: 'calc(100vh - 305px)' }, overflowY: 'auto', pr: 0.5 }}>
+              {productsLoading ? (
+                <GlassCard><TableSkeleton rows={5} /></GlassCard>
+              ) : filteredProducts.length === 0 ? (
+                <GlassCard>
+                  <EmptyState
+                    reason={search ? 'no-search' : 'no-records'}
+                    illustration="products"
+                    title={search ? `No products match "${search}"` : 'No matching products'}
+                    description={
+                      quickFilter === 'FAVORITES'
+                        ? 'Star your fast-moving products using the ★ icon on any product card.'
+                        : 'Try clearing your category filter or search term.'
+                    }
+                    actionLabel="Show All Products"
+                    onAction={() => {
+                      setSearch('');
+                      setSelectedCategoryId('ALL');
+                      setQuickFilter('ALL');
+                    }}
+                    compact
+                  />
+                </GlassCard>
+              ) : (
+                <Grid container spacing={1.5}>
+                  {filteredProducts.map((p: any) => {
+                    const outOfStock = p.stockQty <= 0;
+                    const isFav = favoriteProductIds.includes(p.id);
+                    return (
+                      <Grid key={p.id} size={{ xs: 6, sm: 4, md: 4, xl: splitPercent >= 60 ? 3 : 4 }}>
+                        <GlassCard
+                          onClick={() => handleProductClick(p)}
+                          sx={{
+                            p: 1.5,
+                            position: 'relative',
+                            cursor: outOfStock ? 'not-allowed' : 'pointer',
+                            opacity: outOfStock ? 0.55 : 1,
+                            height: '100%',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'space-between',
+                            transition: 'transform 150ms ease, border-color 150ms ease',
+                            '&:hover': outOfStock ? {} : { transform: 'translateY(-2px)', borderColor: 'primary.main' },
+                          }}
+                        >
+                          <IconButton
+                            size="small"
+                            aria-label="Toggle favorite"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFavoriteProduct(p.id);
+                            }}
+                            sx={{
+                              position: 'absolute',
+                              top: 6,
+                              right: 6,
+                              bgcolor: 'background.paper',
+                              boxShadow: 1,
+                              zIndex: 2,
+                              color: isFav ? '#F59E0B' : 'text.secondary',
+                            }}
+                          >
+                            <Star size={13} fill={isFav ? '#F59E0B' : 'none'} />
+                          </IconButton>
+                          <Box>
+                            {p.imageUrl ? (
+                              <Box
+                                component="img"
+                                src={resolveAssetUrl(p.imageUrl)}
+                                alt={p.name}
+                                sx={{ width: '100%', height: 76, objectFit: 'cover', borderRadius: 2, mb: 1 }}
+                              />
+                            ) : (
+                              <Box
+                                sx={{
+                                  height: 60,
+                                  borderRadius: 2,
+                                  bgcolor: 'action.hover',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  mb: 1,
+                                  color: 'primary.main',
+                                }}
+                              >
+                                <Smartphone size={24} />
+                              </Box>
+                            )}
+                            <Typography variant="body2" fontWeight={600} sx={{ lineHeight: 1.25, mb: 0.5 }}>
+                              {p.name}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {p.sku}
+                            </Typography>
+                          </Box>
+
+                          <Stack direction="row" justifyContent="space-between" alignItems="center" mt={1}>
+                            <Typography variant="subtitle2" color="primary.main" className="tabular-nums">
+                              {currency}{Number(p.sellingPrice).toLocaleString('en-IN')}
+                            </Typography>
+                            <Chip
+                              size="small"
+                              label={outOfStock ? 'Out' : `${p.stockQty}`}
+                              color={outOfStock ? 'error' : p.stockQty <= p.minStockThreshold ? 'warning' : 'success'}
+                            />
+                          </Stack>
+                        </GlassCard>
+                      </Grid>
+                    );
+                  })}
+                </Grid>
+              )}
+            </Box>
           </Box>
 
-          {/* Tax & IMEI Billing Controls */}
-          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-              <FormControlLabel
-                control={<Switch size="small" checked={cart.isGst} onChange={(e) => cart.setIsGst(e.target.checked)} />}
-                label={<Typography variant="caption" fontWeight={600}>GST Bill</Typography>}
-              />
-              <Chip
-                size="small"
-                variant={imeiBillingEnabled ? 'filled' : 'outlined'}
-                color={imeiBillingEnabled ? 'primary' : 'default'}
-                label={imeiBillingEnabled ? 'IMEI Billing: ON' : 'IMEI Billing: OFF'}
-                clickable={canManageSettings}
-                onClick={async () => {
-                  if (!canManageSettings) return;
-                  try {
-                    const res = await apiClient.put('/settings', { enableImeiTracking: !imeiBillingEnabled });
-                    setSettings(res.data.data);
-                    showToast(`IMEI billing enforcement ${!imeiBillingEnabled ? 'enabled' : 'disabled'}.`, 'info');
-                  } catch (err: any) {
-                    showToast(err.message, 'error');
-                  }
+          {/* Draggable Splitter Handle on Desktop */}
+          <Tooltip title="Drag left or right to resize Billing & Catalog panels">
+            <Box
+              onMouseDown={() => setIsDraggingSplit(true)}
+              sx={{
+                display: { xs: 'none', lg: 'flex' },
+                width: 14,
+                cursor: 'col-resize',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                mx: 0.25,
+                '&:hover .split-pill': { bgcolor: 'primary.main', height: 56 },
+              }}
+            >
+              <Box
+                className="split-pill"
+                sx={{
+                  width: 4,
+                  height: 36,
+                  borderRadius: 99,
+                  bgcolor: isDraggingSplit ? 'primary.main' : 'divider',
+                  transition: 'all 140ms ease',
                 }}
               />
-            </Stack>
-            {cart.isGst && (
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <TextField
-                  select
-                  size="small"
-                  value={cart.supplyType}
-                  onChange={(e) => cart.setSupplyType(e.target.value as any)}
-                  sx={{ minWidth: 118 }}
-                >
-                  <MenuItem value="INTRA_STATE">CGST+SGST</MenuItem>
-                  <MenuItem value="INTER_STATE">IGST</MenuItem>
-                </TextField>
-                <TextField
-                  select
-                  size="small"
-                  value={cart.taxMode}
-                  onChange={(e) => cart.setTaxMode(e.target.value as any)}
-                  sx={{ minWidth: 110 }}
-                >
-                  <MenuItem value="INCLUSIVE">Inclusive</MenuItem>
-                  <MenuItem value="EXCLUSIVE">Exclusive</MenuItem>
-                </TextField>
-              </Stack>
-            )}
-          </Stack>
+            </Box>
+          </Tooltip>
 
-          <Divider />
+          {/* Right: Spacious Responsive Cart & Billing Panel */}
+          <Box
+            sx={{
+              width: { xs: '100%', lg: `calc(${100 - splitPercent}% - 18px)` },
+              minWidth: 0,
+            }}
+          >
+            <GlassCard sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1.5, height: '100%' }}>
+              {renderCartHeader()}
 
-          {/* Cart Items */}
-          <Box sx={{ maxHeight: 310, overflowY: 'auto', minHeight: 120 }}>
-            {cart.items.length === 0 ? (
-              <EmptyState
-                illustration="pos"
-                title="Ready to start billing"
-                description="Scan a barcode, search an IMEI, or tap any product card on the left."
-                compact
-              />
-            ) : (
-              <Stack spacing={1}>
-                {cart.items.map((item) => (
-                  <Box
-                    key={item.key}
-                    sx={{
-                      p: 1.25,
-                      borderRadius: 2,
-                      border: '1px solid',
-                      borderColor: 'divider',
-                    }}
-                  >
-                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                      <Box sx={{ minWidth: 0, pr: 1 }}>
-                        <Typography variant="body2" fontWeight={600} noWrap>
-                          {item.name}
-                        </Typography>
-                        {item.imeiLabel && (
-                          <Typography variant="caption" color="primary.main" display="block">
-                            IMEI/SN: {item.imeiLabel}
+              <Box sx={{ flex: 1, maxHeight: { lg: 'calc(100vh - 515px)' }, minHeight: 150, overflowY: 'auto', pr: 0.25 }}>
+                {cart.items.length === 0 ? (
+                  <EmptyState
+                    illustration="pos"
+                    title="Ready to start billing"
+                    description="Turn on Background Camera, scan with a barcode reader, type a barcode, or tap a product card."
+                    compact
+                  />
+                ) : (
+                  <Stack spacing={1}>
+                    {cart.items.map((item) => (
+                      <Box
+                        key={item.key}
+                        sx={{
+                          p: 1.25,
+                          borderRadius: 2,
+                          border: '1px solid',
+                          borderColor: 'divider',
+                          bgcolor: 'background.paper',
+                        }}
+                      >
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                          <Box sx={{ minWidth: 0, flex: 1 }}>
+                            <Typography variant="body2" fontWeight={600} noWrap>
+                              {item.name}
+                            </Typography>
+                            {item.imeiLabel && (
+                              <Typography variant="caption" color="primary.main" display="block" noWrap>
+                                IMEI/SN: {item.imeiLabel}
+                              </Typography>
+                            )}
+                          </Box>
+                          <Typography variant="subtitle2" fontWeight={700} className="tabular-nums" sx={{ flexShrink: 0 }}>
+                            {currency}{(item.quantity * item.unitPrice - item.discountAmount).toFixed(2)}
                           </Typography>
-                        )}
-                      </Box>
-                      <IconButton size="small" color="error" onClick={() => cart.removeItem(item.key)}>
-                        <Trash2 size={15} />
-                      </IconButton>
-                    </Stack>
+                          <IconButton size="small" color="error" onClick={() => cart.removeItem(item.key)}>
+                            <Trash2 size={15} />
+                          </IconButton>
+                        </Stack>
 
-                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={1}>
-                      <NumberField
-                        size="small"
-                        label="Qty"
-                        allowDecimal={false}
-                        min={1}
-                        disabled={item.trackImei}
-                        value={item.quantity}
-                        onValueChange={(v) => cart.updateQty(item.key, Math.max(1, v))}
-                        sx={{ width: 64 }}
-                      />
-                      <NumberField
-                        size="small"
-                        label="Price"
-                        disabled={!canCustomPrice}
-                        value={item.unitPrice}
-                        onValueChange={(v) => cart.updatePrice(item.key, v)}
-                        sx={{ width: 98 }}
-                      />
-                      {canDiscount && (
-                        <NumberField
-                          size="small"
-                          label="Disc"
-                          value={item.discountAmount}
-                          onValueChange={(v) => cart.updateDiscount(item.key, v)}
-                          sx={{ width: 78 }}
-                        />
-                      )}
-                      <Box sx={{ flex: 1, minWidth: 75, textAlign: 'right' }}>
-                        <Typography variant="subtitle2" className="tabular-nums">
-                          {currency}{(item.quantity * item.unitPrice - item.discountAmount).toFixed(2)}
-                        </Typography>
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={1}>
+                          <Stack direction="row" spacing={0.25} alignItems="center" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, px: 0.25 }}>
+                            <IconButton
+                              size="small"
+                              disabled={item.trackImei || item.quantity <= 1}
+                              onClick={() => cart.updateQty(item.key, item.quantity - 1)}
+                            >
+                              <Minus size={13} />
+                            </IconButton>
+                            <Typography variant="body2" fontWeight={700} className="tabular-nums" sx={{ minWidth: 22, textAlign: 'center' }}>
+                              {item.quantity}
+                            </Typography>
+                            <IconButton
+                              size="small"
+                              disabled={item.trackImei || item.quantity >= item.maxStock}
+                              onClick={() => cart.updateQty(item.key, item.quantity + 1)}
+                            >
+                              <Plus size={13} />
+                            </IconButton>
+                          </Stack>
+
+                          <NumberField
+                            size="small"
+                            label="Price"
+                            disabled={!canCustomPrice}
+                            value={item.unitPrice}
+                            onValueChange={(v) => cart.updatePrice(item.key, v)}
+                            sx={{ width: 92 }}
+                          />
+                          {canDiscount && (
+                            <NumberField
+                              size="small"
+                              label="Disc"
+                              value={item.discountAmount}
+                              onValueChange={(v) => cart.updateDiscount(item.key, v)}
+                              sx={{ width: 76 }}
+                            />
+                          )}
+                          <Chip size="small" label={`GST ${item.gstPercent}%`} variant="outlined" sx={{ ml: 'auto', height: 22, fontSize: '0.68rem' }} />
+                        </Stack>
                       </Box>
-                    </Stack>
-                  </Box>
-                ))}
-              </Stack>
-            )}
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+
+              {renderCustomerAndSummary(true)}
+            </GlassCard>
           </Box>
-
-          <Divider />
-
-          {/* Summary */}
-          <Stack spacing={0.75}>
-            {canDiscount && (
-              <NumberField
-                size="small"
-                label="Invoice Discount"
-                placeholder="0"
-                value={cart.invoiceDiscountAmount}
-                onValueChange={(v) => cart.setInvoiceDiscountAmount(v)}
-              />
-            )}
-            <Stack direction="row" justifyContent="space-between">
-              <Typography variant="body2" color="text.secondary">Subtotal</Typography>
-              <Typography variant="body2" className="tabular-nums">{currency}{totals.subtotal.toFixed(2)}</Typography>
-            </Stack>
-            {totals.totalDiscount > 0 && (
-              <Stack direction="row" justifyContent="space-between">
-                <Typography variant="body2" color="success.main">Discount</Typography>
-                <Typography variant="body2" color="success.main" className="tabular-nums">-{currency}{totals.totalDiscount.toFixed(2)}</Typography>
-              </Stack>
-            )}
-            {cart.isGst && (
-              <Stack direction="row" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  GST ({cart.supplyType === 'INTER_STATE' ? 'IGST' : 'CGST+SGST'})
-                </Typography>
-                <Typography variant="body2" className="tabular-nums">{currency}{totals.taxTotal.toFixed(2)}</Typography>
-              </Stack>
-            )}
-            <Stack direction="row" justifyContent="space-between" alignItems="center" pt={0.5}>
-              <Typography variant="h6">Grand Total</Typography>
-              <Typography variant="h5" color="primary.main" className="tabular-nums">
-                {currency}{totals.grandTotal.toFixed(2)}
-              </Typography>
-            </Stack>
-            <Button
-              variant="contained"
-              size="large"
-              startIcon={<Receipt size={18} />}
-              disabled={cart.items.length === 0}
-              onClick={openCheckout}
-              fullWidth
-            >
-              Checkout & Generate Bill (F9)
-            </Button>
-          </Stack>
-        </GlassCard>
-      </Grid>
+        </Box>
+      )}
 
       {/* IMEI Picker Dialog */}
       <Dialog open={Boolean(imeiPickerProduct)} onClose={() => setImeiPickerProduct(null)} maxWidth="sm" fullWidth>
@@ -1434,7 +1923,7 @@ export const PosPage: React.FC = () => {
             onClick={() => createCustomerMutation.mutate()}
             disabled={createCustomerMutation.isPending}
           >
-            Save & Select
+            Save &amp; Select
           </Button>
         </DialogActions>
       </Dialog>
@@ -1584,15 +2073,6 @@ export const PosPage: React.FC = () => {
         invoice={completedInvoice}
         onClose={() => setCompletedInvoice(null)}
       />
-
-      <CameraBarcodeDialog
-        open={cameraScanOpen}
-        onClose={() => setCameraScanOpen(false)}
-        defaultContinuous={multiScanMode}
-        onDetect={(code) => {
-          void processScannedCode(code, multiScanMode);
-        }}
-      />
-    </Grid>
+    </Stack>
   );
 };
