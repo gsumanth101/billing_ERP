@@ -61,7 +61,7 @@ MobileShop ERP works 100% offline, so both account signup and full credential re
    - **Manual Barcode / Product Entry**: Type any barcode/IMEI in the top scanner bar and press `Enter` (or click **Add**), or press `F3` to search/pick products.
 2. **Adjustable Split View, Full Billing Screen & Clear All**:
    - Switch between **Split View** (drag the center divider or pick `45/55`, `56/44`, `65/35` width presets) and **Full Billing Screen** for a full-width invoice table with manual product entry.
-   - Click **Clear All** in the Current Bill header anytime to empty the cart and reset back to Walk-in Customer.
+   - Click **Clear All** in the Current Bill header anytime to empty the cart and reset back to Walk-in Customer, or tick item checkboxes and click **Remove Selected** to remove multiple items at once.
 2. **IMEI Tracking Control**: Toggle **IMEI Billing: ON / OFF** directly on the POS header (or in Settings). When ON, clicking a serialized phone prompts you to choose an in-stock IMEI; already-sold IMEIs cannot be resold.
 3. **Inline Customer Entry (`F4`)**: Type a customer's mobile number or name right on the bill. Matching customers appear as clickable chips; new numbers auto-register cleanly when finalizing the invoice.
 4. **Discounts & GST**: Apply item discounts or an invoice-level discount, switch between GST and Non-GST bills, and choose Tax-Inclusive or Tax-Exclusive pricing.

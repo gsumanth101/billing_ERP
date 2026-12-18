@@ -34,6 +34,7 @@ interface PosState {
   updatePrice: (key: string, unitPrice: number) => void;
   updateDiscount: (key: string, discountAmount: number) => void;
   removeItem: (key: string) => void;
+  removeItems: (keys: string[]) => void;
   setCustomer: (customerId: string, customerName: string, customerMobile?: string, customerEmail?: string) => void;
   setInlineCustomer: (name: string, mobile: string, email?: string) => void;
   setIsGst: (val: boolean) => void;
@@ -99,6 +100,12 @@ export const usePosStore = create<PosState>((set) => ({
     set((state) => ({
       items: state.items.filter((i) => i.key !== key),
     })),
+
+  removeItems: (keys) =>
+    set((state) => {
+      const drop = new Set(keys);
+      return { items: state.items.filter((i) => !drop.has(i.key)) };
+    }),
 
   setCustomer: (customerId, customerName, customerMobile = '', customerEmail = '') =>
     set({ customerId, customerName, customerMobile, customerEmail }),

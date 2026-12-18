@@ -4,6 +4,7 @@ import {
   Autocomplete,
   Box,
   Button,
+  Checkbox,
   Chip,
   CircularProgress,
   Dialog,
@@ -139,6 +140,7 @@ export const PosPage: React.FC = () => {
   >([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState('ALL');
   const [quickFilter, setQuickFilter] = useState<'ALL' | 'FAVORITES' | 'RECENT' | 'FREQUENT'>('ALL');
+  const [selectedCartKeys, setSelectedCartKeys] = useState<string[]>([]);
 
   const [imeiPickerProduct, setImeiPickerProduct] = useState<any | null>(null);
   const [heldBillsOpen, setHeldBillsOpen] = useState(false);
@@ -276,9 +278,33 @@ export const PosPage: React.FC = () => {
     });
   }, [cart.items, cart.isGst, cart.supplyType, cart.taxMode, cart.invoiceDiscountAmount, settings]);
 
+  useEffect(() => {
+    setSelectedCartKeys((prev) => prev.filter((k) => cart.items.some((i) => i.key === k)));
+  }, [cart.items]);
+
+  const allCartSelected = cart.items.length > 0 && cart.items.every((i) => selectedCartKeys.includes(i.key));
+  const someCartSelected = selectedCartKeys.length > 0 && !allCartSelected;
+
+  const toggleCartKey = (key: string) => {
+    setSelectedCartKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const toggleSelectAllCart = (checked: boolean) => {
+    setSelectedCartKeys(checked ? cart.items.map((i) => i.key) : []);
+  };
+
+  const handleRemoveSelectedCart = () => {
+    if (selectedCartKeys.length === 0) return;
+    const count = selectedCartKeys.length;
+    cart.removeItems(selectedCartKeys);
+    setSelectedCartKeys([]);
+    showToast(`Removed ${count} selected item(s) from bill.`, 'info');
+  };
+
   const handleClearCartAll = () => {
     const walkIn = customers.find((c: any) => c.isWalkIn);
     cart.resetCart(walkIn?.id);
+    setSelectedCartKeys([]);
     setInlinePhone('');
     setInlineName('');
     setInlineEmail('');
@@ -914,13 +940,35 @@ export const PosPage: React.FC = () => {
   // Cart Header Toolbar (shared by Split View & Full Billing Screen)
   const renderCartHeader = () => (
     <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap gap={1}>
-      <Stack direction="row" spacing={1} alignItems="center">
+      <Stack direction="row" spacing={0.75} alignItems="center">
+        {cart.items.length > 0 && (
+          <Tooltip title={allCartSelected ? 'Unselect all items' : 'Select all items for bulk removal'}>
+            <Checkbox
+              size="small"
+              checked={allCartSelected}
+              indeterminate={someCartSelected}
+              onChange={(e) => toggleSelectAllCart(e.target.checked)}
+              inputProps={{ 'aria-label': 'Select all cart items' }}
+            />
+          </Tooltip>
+        )}
         <Typography variant="h6">Current Bill</Typography>
         {cart.items.length > 0 && (
           <Chip size="small" color="primary" label={`${cart.items.length} line${cart.items.length === 1 ? '' : 's'}`} />
         )}
       </Stack>
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        {selectedCartKeys.length > 0 && (
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            startIcon={<Trash2 size={14} />}
+            onClick={handleRemoveSelectedCart}
+          >
+            Remove Selected ({selectedCartKeys.length})
+          </Button>
+        )}
         <Button
           size="small"
           variant="outlined"
@@ -1381,6 +1429,15 @@ export const PosPage: React.FC = () => {
                   <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow>
+                        <TableCell padding="checkbox">
+                          <Checkbox
+                            size="small"
+                            checked={allCartSelected}
+                            indeterminate={someCartSelected}
+                            onChange={(e) => toggleSelectAllCart(e.target.checked)}
+                            inputProps={{ 'aria-label': 'Select all items' }}
+                          />
+                        </TableCell>
                         <TableCell>#</TableCell>
                         <TableCell>Product / IMEI</TableCell>
                         <TableCell align="center">Quantity</TableCell>
@@ -1393,7 +1450,15 @@ export const PosPage: React.FC = () => {
                     </TableHead>
                     <TableBody>
                       {cart.items.map((item, idx) => (
-                        <TableRow key={item.key} hover>
+                        <TableRow key={item.key} hover selected={selectedCartKeys.includes(item.key)}>
+                          <TableCell padding="checkbox">
+                            <Checkbox
+                              size="small"
+                              checked={selectedCartKeys.includes(item.key)}
+                              onChange={() => toggleCartKey(item.key)}
+                              inputProps={{ 'aria-label': `Select ${item.name}` }}
+                            />
+                          </TableCell>
                           <TableCell className="tabular-nums">{idx + 1}</TableCell>
                           <TableCell sx={{ minWidth: 180 }}>
                             <Typography variant="body2" fontWeight={600}>
@@ -1728,11 +1793,18 @@ export const PosPage: React.FC = () => {
                           p: 1.25,
                           borderRadius: 2,
                           border: '1px solid',
-                          borderColor: 'divider',
+                          borderColor: selectedCartKeys.includes(item.key) ? 'error.main' : 'divider',
                           bgcolor: 'background.paper',
                         }}
                       >
-                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.75}>
+                          <Checkbox
+                            size="small"
+                            checked={selectedCartKeys.includes(item.key)}
+                            onChange={() => toggleCartKey(item.key)}
+                            inputProps={{ 'aria-label': `Select ${item.name}` }}
+                            sx={{ p: 0.25 }}
+                          />
                           <Box sx={{ minWidth: 0, flex: 1 }}>
                             <Typography variant="body2" fontWeight={600} noWrap>
                               {item.name}

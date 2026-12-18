@@ -236,7 +236,8 @@ describe('MobileShop ERP Frontend Components', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('supports Full Billing Screen toggle, Background Camera toggle, and Clear All in PosPage', () => {
+  it('supports Full Billing Screen toggle, Background Camera toggle, checkbox bulk removal, and Clear All in PosPage', () => {
+    usePosStore.getState().resetCart();
     usePosStore.getState().addItem({
       productId: 'p1',
       name: 'Test Power Bank',
@@ -249,6 +250,19 @@ describe('MobileShop ERP Frontend Components', () => {
       gstPercent: 18,
       trackImei: false,
       maxStock: 10,
+    });
+    usePosStore.getState().addItem({
+      productId: 'p2',
+      name: 'USB-C Cable',
+      sku: 'CBL-1M',
+      quantity: 1,
+      unitPrice: 299,
+      originalPrice: 299,
+      discountPercent: 0,
+      discountAmount: 0,
+      gstPercent: 18,
+      trackImei: false,
+      maxStock: 20,
     });
 
     renderWithProviders(
@@ -264,6 +278,14 @@ describe('MobileShop ERP Frontend Components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Full Billing Screen/i }));
     expect(screen.getByPlaceholderText(/Manual Product Entry/i)).toBeInTheDocument();
 
+    // Select 1 item via checkbox and click Remove Selected
+    fireEvent.click(screen.getByLabelText('Select Test Power Bank'));
+    fireEvent.click(screen.getByRole('button', { name: /Remove Selected \(1\)/i }));
+    expect(usePosStore.getState().items).toHaveLength(1);
+    expect(screen.queryByText('Test Power Bank')).not.toBeInTheDocument();
+    expect(screen.getByText('USB-C Cable')).toBeInTheDocument();
+
+    // Clear All remaining items
     fireEvent.click(screen.getByRole('button', { name: /Clear All/i }));
     expect(usePosStore.getState().items).toHaveLength(0);
     expect(screen.getByText(/Full Billing Screen Ready/i)).toBeInTheDocument();
