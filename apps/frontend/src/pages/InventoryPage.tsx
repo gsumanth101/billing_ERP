@@ -1,49 +1,46 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Box,
   Button,
-  Checkbox,
   Chip,
   CircularProgress,
   Dialog,
-  DialogActions,
   DialogContent,
   DialogTitle,
+  DialogActions,
   Grid2 as Grid,
   MenuItem,
   Stack,
   Tab,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TablePagination,
-  TableRow,
   Tabs,
   TextField,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, FileSpreadsheet, QrCode, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { AlertTriangle, Boxes, Download, FileSpreadsheet, IndianRupee, QrCode, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { apiClient, getApiBaseUrl } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { NumberField } from '../components/NumberField';
-import { TableSkeleton } from '../components/LoadingState';
 import { ImeiManagerDialog } from '../components/ImeiManagerDialog';
-import { usePagination } from '../hooks/usePagination';
+import { PageHeader } from '../components/PageHeader';
+import { StatCard } from '../components/StatCard';
+import { DataColumn, DataTable } from '../components/DataTable';
 import { useShortcutListener } from '../utils/shortcuts';
 
-export const InventoryPage: React.FC = () => {
+export const InventoryPage: React.FC<{ initialTab?: number }> = ({ initialTab = 0 }) => {
   const qc = useQueryClient();
   const { showToast } = useToast();
   const { settings, branchId, token } = useAppStore();
   const currency = settings?.currencySymbol || '₹';
 
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
   const [deviceSearch, setDeviceSearch] = useState('');
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
   const [bulkImeiProductPickerOpen, setBulkImeiProductPickerOpen] = useState(false);
   const [selectedBulkProduct, setSelectedBulkProduct] = useState<any | null>(null);
@@ -66,7 +63,7 @@ export const InventoryPage: React.FC = () => {
     queryFn: async () => (await apiClient.get('/inventory/movements')).data.data,
   });
 
-  const { data: devices = [] } = useQuery({
+  const { data: devices = [], isLoading: devicesLoading } = useQuery({
     queryKey: ['devices-list', branchId, deviceSearch],
     queryFn: async () => (await apiClient.get(`/devices?q=${encodeURIComponent(deviceSearch)}`)).data.data,
   });
@@ -76,13 +73,9 @@ export const InventoryPage: React.FC = () => {
     queryFn: async () => (await apiClient.get('/products')).data.data,
   });
 
-  const movPag = usePagination<any>(movements);
-  const devPag = usePagination<any>(devices);
-  const alertList = [...(valuation?.outOfStock || []), ...(valuation?.lowStock || [])];
-  const alertPag = usePagination<any>(alertList);
-
   useShortcutListener(
     {
+      search: () => searchRef.current?.focus(),
       'new-record': () => setAdjustOpen(true),
       escape: () => {
         setAdjustOpen(false);
@@ -115,13 +108,13 @@ export const InventoryPage: React.FC = () => {
       qc.invalidateQueries({ queryKey: ['inventory-valuation'] });
       qc.invalidateQueries({ queryKey: ['stock-movements'] });
       setSelectedDeviceIds([]);
-      showToast(`Removed ${res.removedCount} IMEI(s).`, 'info');
+      showToast(`Removed ${res.removedCount} IMEI/serial device(s).`, 'success');
     },
     onError: (err: any) => showToast(err.message, 'error'),
   });
 
   const deviceStatusMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: 'IN_STOCK' | 'DEFECTIVE' }) =>
+    mutationFn: async ({ id, status }: { id: string; status: string }) =>
       (await apiClient.patch(`/devices/${id}/status`, { status })).data.data,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['devices-list'] });
@@ -135,275 +128,264 @@ export const InventoryPage: React.FC = () => {
   const exportStockUrl = (fmt: 'xlsx' | 'csv') =>
     `${getApiBaseUrl()}/products/export?format=${fmt}&token=${encodeURIComponent(token || '')}`;
 
-  const selectableDevices = devices.filter((d: any) => d.status !== 'SOLD');
-  const allSelected =
-    selectableDevices.length > 0 && selectableDevices.every((d: any) => selectedDeviceIds.includes(d.id));
+  const movementCols: DataColumn<any>[] = [
+    {
+      id: 'createdAt',
+      label: 'Timestamp',
+      sortable: true,
+      sortValue: (m) => new Date(m.createdAt).getTime(),
+      exportValue: (m) => new Date(m.createdAt).toLocaleString('en-IN'),
+      render: (m) => new Date(m.createdAt).toLocaleString('en-IN'),
+    },
+    {
+      id: 'product',
+      label: 'Product',
+      sortable: true,
+      sortValue: (m) => m.product?.name || '',
+      exportValue: (m) => m.product?.name || '',
+      render: (m) => <Typography variant="body2" fontWeight={600}>{m.product?.name}</Typography>,
+    },
+    {
+      id: 'type',
+      label: 'Movement Type',
+      sortable: true,
+      sortValue: (m) => m.movementType,
+      exportValue: (m) => m.movementType,
+      render: (m) => <Chip size="small" label={m.movementType} variant="outlined" />,
+    },
+    {
+      id: 'change',
+      label: 'Change',
+      align: 'right',
+      sortable: true,
+      sortValue: (m) => m.quantityChange,
+      exportValue: (m) => m.quantityChange,
+      render: (m) => (
+        <Typography color={m.quantityChange >= 0 ? 'success.main' : 'error.main'} fontWeight={700} variant="body2" className="tabular-nums">
+          {m.quantityChange >= 0 ? `+${m.quantityChange}` : m.quantityChange}
+        </Typography>
+      ),
+    },
+    {
+      id: 'balance',
+      label: 'Before → After',
+      align: 'right',
+      exportValue: (m) => `${m.stockBefore} -> ${m.stockAfter}`,
+      render: (m) => <span className="tabular-nums">{m.stockBefore} → {m.stockAfter}</span>,
+    },
+    {
+      id: 'ref',
+      label: 'IMEI / Ref',
+      exportValue: (m) => m.serializedDevice?.imei1 || m.referenceType,
+      render: (m) => m.serializedDevice?.imei1 || m.referenceType,
+    },
+    {
+      id: 'notes',
+      label: 'Notes',
+      exportValue: (m) => m.notes || '-',
+      render: (m) => m.notes || '-',
+    },
+  ];
+
+  const deviceCols: DataColumn<any>[] = [
+    {
+      id: 'imei1',
+      label: 'IMEI 1',
+      sortable: true,
+      sortValue: (d) => d.imei1 || '',
+      exportValue: (d) => d.imei1 || '-',
+      render: (d) => <Typography variant="body2" fontWeight={700}>{d.imei1 || '-'}</Typography>,
+    },
+    {
+      id: 'serialNumber',
+      label: 'Serial No',
+      exportValue: (d) => d.serialNumber || '-',
+      render: (d) => d.serialNumber || '-',
+    },
+    {
+      id: 'product',
+      label: 'Product',
+      sortable: true,
+      sortValue: (d) => d.product?.name || '',
+      exportValue: (d) => d.product?.name || '',
+      render: (d) => d.product?.name,
+    },
+    {
+      id: 'status',
+      label: 'Status',
+      sortable: true,
+      sortValue: (d) => d.status,
+      exportValue: (d) => d.status,
+      render: (d) => (
+        <Chip
+          size="small"
+          label={d.status}
+          color={d.status === 'IN_STOCK' ? 'success' : d.status === 'SOLD' ? 'primary' : 'warning'}
+        />
+      ),
+    },
+    {
+      id: 'customer',
+      label: 'Customer / Invoice',
+      exportValue: (d) => (d.customer ? `${d.customer.name} (${d.saleInvoice?.invoiceNumber || ''})` : '-'),
+      render: (d) => (d.customer ? `${d.customer.name} (${d.saleInvoice?.invoiceNumber || ''})` : '-'),
+    },
+    {
+      id: 'action',
+      label: 'Action',
+      align: 'right',
+      render: (d) =>
+        d.status !== 'SOLD' ? (
+          <Button
+            size="small"
+            color={d.status === 'IN_STOCK' ? 'warning' : 'success'}
+            onClick={() =>
+              deviceStatusMutation.mutate({
+                id: d.id,
+                status: d.status === 'IN_STOCK' ? 'DEFECTIVE' : 'IN_STOCK',
+              })
+            }
+          >
+            {d.status === 'IN_STOCK' ? 'Mark Defective' : 'Restore Stock'}
+          </Button>
+        ) : null,
+    },
+  ];
+
+  const alertRows = [...(valuation?.outOfStock || []), ...(valuation?.lowStock || [])];
+  const alertCols: DataColumn<any>[] = [
+    { id: 'sku', label: 'SKU', exportValue: (p) => p.sku, render: (p) => p.sku },
+    { id: 'name', label: 'Product', exportValue: (p) => p.name, render: (p) => <Typography variant="body2" fontWeight={600}>{p.name}</Typography> },
+    { id: 'category', label: 'Category', exportValue: (p) => p.category?.name || '-', render: (p) => p.category?.name || '-' },
+    { id: 'stockQty', label: 'Stock Qty', align: 'right', sortable: true, sortValue: (p) => p.stockQty, exportValue: (p) => p.stockQty, render: (p) => p.stockQty },
+    { id: 'threshold', label: 'Threshold', align: 'right', exportValue: (p) => p.minStockThreshold, render: (p) => p.minStockThreshold },
+    {
+      id: 'alert',
+      label: 'Alert',
+      exportValue: (p) => (p.stockQty <= 0 ? 'OUT OF STOCK' : 'LOW STOCK'),
+      render: (p) => (
+        <Chip
+          size="small"
+          label={p.stockQty <= 0 ? 'OUT OF STOCK' : 'LOW STOCK'}
+          color={p.stockQty <= 0 ? 'error' : 'warning'}
+        />
+      ),
+    },
+  ];
 
   return (
     <Stack spacing={2.5}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2}>
-        <Box>
-          <Typography variant="h4">Inventory & IMEI Tracking</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Real-time stock valuation, bulk IMEI management, auditable movements, and stock exports
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1} flexWrap="wrap">
-          <Button variant="outlined" startIcon={<FileSpreadsheet size={16} />} href={exportStockUrl('xlsx')} target="_blank">
-            Excel Stock
-          </Button>
-          <Button variant="outlined" startIcon={<Download size={16} />} href={exportStockUrl('csv')} target="_blank">
-            CSV Stock
-          </Button>
-          <Button variant="contained" startIcon={<SlidersHorizontal size={17} />} onClick={() => setAdjustOpen(true)}>
-            Stock Adjustment
-          </Button>
-        </Stack>
-      </Stack>
+      <PageHeader
+        title="Inventory & IMEI Tracking"
+        subtitle="Real-time stock valuation, bulk IMEI management, auditable movements, and stock alerts"
+        actions={
+          <>
+            <Button variant="outlined" startIcon={<FileSpreadsheet size={16} />} href={exportStockUrl('xlsx')} target="_blank">
+              Excel Stock
+            </Button>
+            <Button variant="outlined" startIcon={<Download size={16} />} href={exportStockUrl('csv')} target="_blank">
+              CSV Stock
+            </Button>
+            <Button variant="outlined" startIcon={<QrCode size={16} />} onClick={() => setBulkImeiProductPickerOpen(true)}>
+              Bulk Add IMEIs
+            </Button>
+            <Button variant="contained" startIcon={<SlidersHorizontal size={16} />} onClick={() => setAdjustOpen(true)}>
+              Stock Adjustment (Ctrl+N)
+            </Button>
+          </>
+        }
+      />
 
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <GlassCard sx={{ p: 2 }}>
-            <Typography variant="caption" color="text.secondary">Total Units In Stock</Typography>
-            <Typography variant="h5" className="tabular-nums">{valuation?.totalUnits ?? 0}</Typography>
-          </GlassCard>
+          <StatCard label="Total Units In Stock" value={valuation?.totalUnits ?? 0} icon={<Boxes size={20} />} color="#4F46E5" />
         </Grid>
         <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <GlassCard sx={{ p: 2 }}>
-            <Typography variant="caption" color="text.secondary">Inventory Cost Value</Typography>
-            <Typography variant="h5" className="tabular-nums">{currency}{(valuation?.totalCostValue ?? 0).toLocaleString('en-IN')}</Typography>
-          </GlassCard>
+          <StatCard label="Inventory Cost Value" value={`${currency}${(valuation?.totalCostValue ?? 0).toLocaleString('en-IN')}`} icon={<IndianRupee size={20} />} color="#0891B2" />
         </Grid>
         <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <GlassCard sx={{ p: 2 }}>
-            <Typography variant="caption" color="text.secondary">Potential Retail Value</Typography>
-            <Typography variant="h5" color="primary.main" className="tabular-nums">{currency}{(valuation?.totalRetailValue ?? 0).toLocaleString('en-IN')}</Typography>
-          </GlassCard>
+          <StatCard label="Potential Retail Value" value={`${currency}${(valuation?.totalRetailValue ?? 0).toLocaleString('en-IN')}`} icon={<IndianRupee size={20} />} color="#059669" />
         </Grid>
         <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <GlassCard sx={{ p: 2 }}>
-            <Typography variant="caption" color="text.secondary">Low / Out of Stock Alerts</Typography>
-            <Typography variant="h5" color="warning.main" className="tabular-nums">
-              {(valuation?.lowStockCount ?? 0) + (valuation?.outOfStockCount ?? 0)}
-            </Typography>
-          </GlassCard>
+          <StatCard label="Low / Out of Stock" value={(valuation?.lowStockCount ?? 0) + (valuation?.outOfStockCount ?? 0)} icon={<AlertTriangle size={20} />} color="#D97706" />
         </Grid>
       </Grid>
 
-      <GlassCard sx={{ p: 2 }}>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
+      <GlassCard sx={{ px: 2, pt: 1 }}>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
           <Tab label="Stock Movement Ledger" />
-          <Tab label="IMEI / Serialized Devices" />
-          <Tab label="Low & Out-of-Stock Alerts" />
+          <Tab label={`IMEI & Serialized Devices (${devices.length})`} />
+          <Tab label={`Low & Out-of-Stock Alerts (${alertRows.length})`} />
         </Tabs>
-
-        {tab === 0 &&
-          (movementsLoading ? (
-            <TableSkeleton rows={6} />
-          ) : (
-            <TableContainer sx={{ overflowX: 'auto' }}>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Timestamp</TableCell>
-                    <TableCell>Product</TableCell>
-                    <TableCell>Type</TableCell>
-                    <TableCell align="right">Change</TableCell>
-                    <TableCell align="right">Before → After</TableCell>
-                    <TableCell>IMEI / Ref</TableCell>
-                    <TableCell>Notes</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {movPag.pagedRows.map((m: any) => (
-                    <TableRow key={m.id}>
-                      <TableCell>{new Date(m.createdAt).toLocaleString()}</TableCell>
-                      <TableCell>{m.product?.name}</TableCell>
-                      <TableCell><Chip size="small" label={m.movementType} variant="outlined" /></TableCell>
-                      <TableCell align="right" className="tabular-nums">
-                        <Typography color={m.quantityChange >= 0 ? 'success.main' : 'error.main'} fontWeight={700} variant="body2">
-                          {m.quantityChange >= 0 ? `+${m.quantityChange}` : m.quantityChange}
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="right" className="tabular-nums">{m.stockBefore} → {m.stockAfter}</TableCell>
-                      <TableCell>{m.serializedDevice?.imei1 || m.referenceType}</TableCell>
-                      <TableCell>{m.notes || '-'}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              <TablePagination
-                component="div"
-                count={movPag.totalCount}
-                page={movPag.page}
-                rowsPerPage={movPag.rowsPerPage}
-                onPageChange={movPag.onPageChange}
-                onRowsPerPageChange={movPag.onRowsPerPageChange}
-              />
-            </TableContainer>
-          ))}
-
-        {tab === 1 && (
-          <Stack spacing={2}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1.5}>
-              <TextField
-                size="small"
-                placeholder="Search by IMEI or Serial Number..."
-                value={deviceSearch}
-                onChange={(e) => setDeviceSearch(e.target.value)}
-                sx={{ maxWidth: 340 }}
-              />
-              <Stack direction="row" spacing={1}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="error"
-                  startIcon={bulkRemoveDevicesMutation.isPending ? <CircularProgress size={14} /> : <Trash2 size={15} />}
-                  disabled={selectedDeviceIds.length === 0 || bulkRemoveDevicesMutation.isPending}
-                  onClick={() => bulkRemoveDevicesMutation.mutate()}
-                >
-                  Remove Selected ({selectedDeviceIds.length})
-                </Button>
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<QrCode size={15} />}
-                  onClick={() => setBulkImeiProductPickerOpen(true)}
-                >
-                  Bulk Add IMEIs
-                </Button>
-              </Stack>
-            </Stack>
-
-            <TableContainer sx={{ overflowX: 'auto' }}>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell padding="checkbox">
-                      <Checkbox
-                        size="small"
-                        checked={allSelected}
-                        onChange={(e) =>
-                          setSelectedDeviceIds(e.target.checked ? selectableDevices.map((d: any) => d.id) : [])
-                        }
-                      />
-                    </TableCell>
-                    <TableCell>IMEI 1</TableCell>
-                    <TableCell>Serial No</TableCell>
-                    <TableCell>Product</TableCell>
-                    <TableCell>Status</TableCell>
-                    <TableCell>Customer / Invoice</TableCell>
-                    <TableCell align="right">Action</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {devPag.pagedRows.map((d: any) => {
-                    const isSold = d.status === 'SOLD';
-                    return (
-                      <TableRow key={d.id} hover>
-                        <TableCell padding="checkbox">
-                          <Checkbox
-                            size="small"
-                            disabled={isSold}
-                            checked={selectedDeviceIds.includes(d.id)}
-                            onChange={(e) =>
-                              setSelectedDeviceIds((prev) =>
-                                e.target.checked ? [...prev, d.id] : prev.filter((id) => id !== d.id)
-                              )
-                            }
-                          />
-                        </TableCell>
-                        <TableCell sx={{ fontWeight: 600 }}>{d.imei1 || '-'}</TableCell>
-                        <TableCell>{d.serialNumber || '-'}</TableCell>
-                        <TableCell>{d.product?.name}</TableCell>
-                        <TableCell>
-                          <Chip
-                            size="small"
-                            label={d.status}
-                            color={d.status === 'IN_STOCK' ? 'success' : d.status === 'SOLD' ? 'primary' : 'warning'}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          {d.customer ? `${d.customer.name} (${d.saleInvoice?.invoiceNumber || ''})` : '-'}
-                        </TableCell>
-                        <TableCell align="right">
-                          {!isSold && (
-                            <Button
-                              size="small"
-                              color={d.status === 'IN_STOCK' ? 'warning' : 'success'}
-                              onClick={() =>
-                                deviceStatusMutation.mutate({
-                                  id: d.id,
-                                  status: d.status === 'IN_STOCK' ? 'DEFECTIVE' : 'IN_STOCK',
-                                })
-                              }
-                            >
-                              {d.status === 'IN_STOCK' ? 'Mark Defective' : 'Restore Stock'}
-                            </Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-              <TablePagination
-                component="div"
-                count={devPag.totalCount}
-                page={devPag.page}
-                rowsPerPage={devPag.rowsPerPage}
-                onPageChange={devPag.onPageChange}
-                onRowsPerPageChange={devPag.onRowsPerPageChange}
-              />
-            </TableContainer>
-          </Stack>
-        )}
-
-        {tab === 2 && (
-          <TableContainer sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>SKU</TableCell>
-                  <TableCell>Product</TableCell>
-                  <TableCell>Category</TableCell>
-                  <TableCell align="right">Stock Qty</TableCell>
-                  <TableCell align="right">Threshold</TableCell>
-                  <TableCell>Alert</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {alertPag.pagedRows.map((p: any) => (
-                  <TableRow key={p.id}>
-                    <TableCell>{p.sku}</TableCell>
-                    <TableCell>{p.name}</TableCell>
-                    <TableCell>{p.category?.name}</TableCell>
-                    <TableCell align="right">{p.stockQty}</TableCell>
-                    <TableCell align="right">{p.minStockThreshold}</TableCell>
-                    <TableCell>
-                      <Chip
-                        size="small"
-                        label={p.stockQty <= 0 ? 'OUT OF STOCK' : 'LOW STOCK'}
-                        color={p.stockQty <= 0 ? 'error' : 'warning'}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            <TablePagination
-              component="div"
-              count={alertPag.totalCount}
-              page={alertPag.page}
-              rowsPerPage={alertPag.rowsPerPage}
-              onPageChange={alertPag.onPageChange}
-              onRowsPerPageChange={alertPag.onRowsPerPageChange}
-            />
-          </TableContainer>
-        )}
       </GlassCard>
 
-      {/* Choose Product for Bulk IMEI Manager */}
+      {tab === 0 && (
+        <DataTable
+          rows={movements}
+          columns={movementCols}
+          getRowId={(m) => m.id}
+          loading={movementsLoading}
+          searchKeys={(m) => `${m.product?.name} ${m.movementType} ${m.notes || ''} ${m.serializedDevice?.imei1 || ''}`}
+          searchPlaceholder="Filter movements by product, IMEI, or note..."
+          exportTitle="Stock Movement Ledger"
+          exportFileName="mobileshop-stock-movements"
+          emptyIllustration="inventory"
+          emptyTitle="No stock movements recorded yet"
+          emptyDescription="Purchases, sales, and manual stock adjustments will appear here automatically."
+        />
+      )}
+
+      {tab === 1 && (
+        <DataTable
+          rows={devices}
+          columns={deviceCols}
+          getRowId={(d) => d.id}
+          loading={devicesLoading}
+          searchInputRef={searchRef}
+          searchValue={deviceSearch}
+          onSearchChange={setDeviceSearch}
+          searchPlaceholder="Search by IMEI or Serial Number (Ctrl+F)..."
+          selectable
+          selectedIds={selectedDeviceIds}
+          onSelectionChange={setSelectedDeviceIds}
+          isRowSelectable={(d) => d.status !== 'SOLD'}
+          bulkActions={() => (
+            <Button
+              size="small"
+              variant="outlined"
+              color="error"
+              startIcon={bulkRemoveDevicesMutation.isPending ? <CircularProgress size={14} /> : <Trash2 size={14} />}
+              disabled={bulkRemoveDevicesMutation.isPending}
+              onClick={() => bulkRemoveDevicesMutation.mutate()}
+            >
+              Remove Selected ({selectedDeviceIds.length})
+            </Button>
+          )}
+          exportTitle="IMEI & Serialized Devices"
+          exportFileName="mobileshop-imei-devices"
+          emptyIllustration="products"
+          emptyTitle="No IMEI or serialized devices found"
+          emptyDescription="Add IMEIs via Bulk Add IMEIs, Product form, or Supplier Purchases."
+          emptyActionLabel="Bulk Add IMEIs"
+          onEmptyAction={() => setBulkImeiProductPickerOpen(true)}
+        />
+      )}
+
+      {tab === 2 && (
+        <DataTable
+          rows={alertRows}
+          columns={alertCols}
+          getRowId={(p) => p.id}
+          searchKeys={(p) => `${p.sku} ${p.name} ${p.category?.name || ''}`}
+          searchPlaceholder="Search alert items..."
+          exportTitle="Low Stock Alerts"
+          exportFileName="mobileshop-low-stock"
+          emptyIllustration="inventory"
+          emptyTitle="All stock levels look healthy"
+          emptyDescription="No products are currently below their minimum stock threshold."
+        />
+      )}
+
       <Dialog open={bulkImeiProductPickerOpen} onClose={() => setBulkImeiProductPickerOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Select Product for Bulk IMEIs</DialogTitle>
         <DialogContent>
@@ -481,13 +463,8 @@ export const InventoryPage: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setAdjustOpen(false)}>Cancel</Button>
-          <Button
-            variant="contained"
-            startIcon={adjustMutation.isPending ? <CircularProgress size={14} color="inherit" /> : undefined}
-            disabled={!adjustForm.productId || adjustForm.notes.trim().length < 2 || adjustMutation.isPending}
-            onClick={() => adjustMutation.mutate()}
-          >
-            Save Adjustment
+          <Button variant="contained" onClick={() => adjustMutation.mutate()} disabled={!adjustForm.productId || !adjustForm.notes.trim()}>
+            Apply Adjustment
           </Button>
         </DialogActions>
       </Dialog>

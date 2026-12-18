@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
 import { ChildProcess, execFile, spawn, spawnSync } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
@@ -379,6 +380,29 @@ function registerIpcHandlers() {
 
   ipcMain.handle('db:get-config', () => postgresManager?.getConnectionInfo());
 
+  ipcMain.handle('db:get-credentials', () => postgresManager?.getLocalCredentials());
+
+  ipcMain.handle('db:open-psql', async () => {
+    const creds = postgresManager?.getLocalCredentials();
+    if (!creds || !creds.pgBinDir) {
+      return { ok: false, message: 'Bundled PostgreSQL client tools were not found.' };
+    }
+    const psqlExe = path.join(creds.pgBinDir, process.platform === 'win32' ? 'psql.exe' : 'psql');
+    if (!fs.existsSync(psqlExe)) {
+      return { ok: false, message: `psql not found at ${psqlExe}` };
+    }
+    spawn(
+      'cmd.exe',
+      ['/k', `"${psqlExe}" -h ${creds.host} -p ${creds.port} -U ${creds.username} -d ${creds.database}`],
+      {
+        detached: true,
+        stdio: 'ignore',
+        env: { ...process.env, PGPASSWORD: creds.password },
+      }
+    ).unref();
+    return { ok: true };
+  });
+
   ipcMain.handle('db:save-config', (_event, cfg: { mode: 'local' | 'remote'; remoteUrl?: string }) =>
     postgresManager?.saveConnectionConfig(cfg)
   );
@@ -412,10 +436,42 @@ function registerIpcHandlers() {
       };
     }
   });
+
+  ipcMain.handle('auth:create-recovery-file', async () => {
+    const userDataDir = app.getPath('userData');
+    const dataDir = path.join(userDataDir, 'erp-data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const code = `MS-${crypto.randomBytes(2).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const expiresAt = Date.now() + 15 * 60 * 1000;
+    fs.writeFileSync(
+      path.join(dataDir, 'emergency-recovery.json'),
+      JSON.stringify({ code, expiresAt }, null, 2),
+      'utf-8'
+    );
+    const txtPath = path.join(userDataDir, 'RECOVERY-CODE.txt');
+    fs.writeFileSync(
+      txtPath,
+      [
+        'MobileShop ERP — Emergency Password Recovery Code',
+        '==================================================',
+        `One-Time Recovery Code : ${code}`,
+        `Valid Until            : ${new Date(expiresAt).toLocaleString()}`,
+        '',
+        'Enter this code in the Forgot Password dialog inside MobileShop ERP.',
+        'This file is deleted automatically once used.',
+      ].join('\r\n'),
+      'utf-8'
+    );
+    return { txtPath, expiresAt };
+  });
 }
 
 app.whenReady().then(async () => {
   try {
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'media');
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      callback(permission === 'media');
+    });
     logStartup('App ready; initializing splash screen and IPC handlers.');
     createSplashWindow();
     registerIpcHandlers();

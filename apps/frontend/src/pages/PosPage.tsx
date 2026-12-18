@@ -23,20 +23,26 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Barcode,
+  Camera,
   CheckCircle2,
+  Clock,
+  Flame,
   ListPlus,
   Minus,
   PauseCircle,
   PlayCircle,
   Plus,
   Receipt,
+  ScanBarcode,
   Search,
   Smartphone,
+  Star,
   Trash2,
   UserCheck,
   UserPlus,
@@ -48,14 +54,16 @@ import { usePosStore } from '../store/usePosStore';
 import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { InvoicePreviewDialog } from '../components/InvoicePreviewDialog';
+import { CameraBarcodeDialog } from '../components/CameraBarcodeDialog';
 import { NumberField } from '../components/NumberField';
 import { TableSkeleton } from '../components/LoadingState';
-import { useShortcutListener } from '../utils/shortcuts';
+import { EmptyState } from '../components/EmptyState';
+import { isEditableElement, useShortcutListener } from '../utils/shortcuts';
 
 export const PosPage: React.FC = () => {
   const qc = useQueryClient();
   const { showToast } = useToast();
-  const { user, settings, setSettings, branchId } = useAppStore();
+  const { user, settings, setSettings, branchId, favoriteProductIds, toggleFavoriteProduct } = useAppStore();
   const cart = usePosStore();
   const currency = settings?.currencySymbol || '₹';
   const imeiBillingEnabled = settings?.enableImeiTracking !== false;
@@ -71,6 +79,8 @@ export const PosPage: React.FC = () => {
   const customerPhoneRef = useRef<HTMLInputElement | null>(null);
   const [scanning, setScanning] = useState(false);
   const [multiScanMode, setMultiScanMode] = useState(false);
+  const [cameraScanOpen, setCameraScanOpen] = useState(false);
+  const [scannerWedgeEnabled, setScannerWedgeEnabled] = useState(true);
   const [bulkScanOpen, setBulkScanOpen] = useState(false);
   const [bulkScanText, setBulkScanText] = useState('');
   const [scannedQueue, setScannedQueue] = useState<
@@ -86,6 +96,7 @@ export const PosPage: React.FC = () => {
     }>
   >([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState('ALL');
+  const [quickFilter, setQuickFilter] = useState<'ALL' | 'FAVORITES' | 'RECENT' | 'FREQUENT'>('ALL');
 
   const [imeiPickerProduct, setImeiPickerProduct] = useState<any | null>(null);
   const [heldBillsOpen, setHeldBillsOpen] = useState(false);
@@ -124,6 +135,11 @@ export const PosPage: React.FC = () => {
     queryFn: async () => (await apiClient.get('/held-bills')).data.data,
   });
 
+  const { data: posHighlights } = useQuery({
+    queryKey: ['pos-highlights', branchId],
+    queryFn: async () => (await apiClient.get('/pos/highlights')).data.data as { recentlySoldIds: string[]; frequentlySoldIds: string[] },
+  });
+
   useEffect(() => {
     if (!cart.customerId && !inlinePhone && !inlineName && customers.length > 0) {
       const walkIn = customers.find((c: any) => c.isWalkIn) || customers[0];
@@ -146,17 +162,26 @@ export const PosPage: React.FC = () => {
   }, [customers, inlinePhone, inlineName]);
 
   const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return products.filter((p: any) => {
       const catMatch = selectedCategoryId === 'ALL' || p.categoryId === selectedCategoryId;
-      const q = search.trim().toLowerCase();
       const textMatch =
         !q ||
         p.name.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
-        (p.barcode && p.barcode.toLowerCase().includes(q));
-      return catMatch && textMatch;
+        (p.barcode && p.barcode.toLowerCase().includes(q)) ||
+        (p.model && p.model.toLowerCase().includes(q));
+      const quickMatch =
+        quickFilter === 'ALL'
+          ? true
+          : quickFilter === 'FAVORITES'
+            ? favoriteProductIds.includes(p.id)
+            : quickFilter === 'RECENT'
+              ? (posHighlights?.recentlySoldIds || []).includes(p.id)
+              : (posHighlights?.frequentlySoldIds || []).includes(p.id);
+      return catMatch && textMatch && quickMatch;
     });
-  }, [products, selectedCategoryId, search]);
+  }, [products, selectedCategoryId, search, quickFilter, favoriteProductIds, posHighlights]);
 
   const totals = useMemo(() => {
     return calculateInvoiceTotals({
@@ -333,14 +358,12 @@ export const PosPage: React.FC = () => {
     }
   };
 
-  const handleScan = async (e: React.KeyboardEvent) => {
-    if (e.key !== 'Enter' || !scanInput.trim()) return;
-    e.preventDefault();
-    const raw = scanInput.trim();
-    setScanInput('');
+  const processScannedCode = async (rawCode: string, forceQueue = false) => {
+    const raw = rawCode.trim();
+    if (!raw) return;
 
     const parts = raw.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
-    if (multiScanMode || parts.length > 1) {
+    if (forceQueue || multiScanMode || parts.length > 1) {
       if (!multiScanMode) setMultiScanMode(true);
       await enqueueScannedCodes(parts);
       return;
@@ -377,6 +400,55 @@ export const PosPage: React.FC = () => {
       setScanning(false);
     }
   };
+
+  const handleScan = async (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter' || !scanInput.trim()) return;
+    e.preventDefault();
+    const raw = scanInput.trim();
+    setScanInput('');
+    await processScannedCode(raw);
+  };
+
+  // Global USB / Bluetooth HID Barcode Scanner Device listener (works even when scanner box isn't focused)
+  useEffect(() => {
+    if (!scannerWedgeEnabled) return;
+    if (cameraScanOpen || bulkScanOpen || checkoutOpen || quickCustomerOpen || heldBillsOpen || Boolean(imeiPickerProduct)) {
+      return;
+    }
+
+    let buffer = '';
+    let lastKeyTime = 0;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (isEditableElement(e.target)) return;
+
+      const now = Date.now();
+      if (now - lastKeyTime > 75) {
+        buffer = '';
+      }
+
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        if (buffer.length >= 4) {
+          e.preventDefault();
+          const code = buffer;
+          buffer = '';
+          void processScannedCode(code);
+        } else {
+          buffer = '';
+        }
+        return;
+      }
+
+      if (e.key.length === 1) {
+        buffer += e.key;
+        lastKeyTime = now;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleProductClick = (product: any) => {
     if (product.stockQty <= 0) {
@@ -532,6 +604,7 @@ export const PosPage: React.FC = () => {
         setQuickCustomerOpen(false);
         setCheckoutOpen(false);
         setBulkScanOpen(false);
+        setCameraScanOpen(false);
       },
     },
     [checkoutOpen, cart.items.length, completedInvoice, checkoutMutation.isPending]
@@ -562,6 +635,15 @@ export const PosPage: React.FC = () => {
                       {scanning ? <CircularProgress size={16} /> : <Barcode size={18} />}
                     </InputAdornment>
                   ),
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <Tooltip title="Scan Barcode / QR using Camera">
+                        <IconButton size="small" onClick={() => setCameraScanOpen(true)} edge="end">
+                          <Camera size={17} />
+                        </IconButton>
+                      </Tooltip>
+                    </InputAdornment>
+                  ),
                 }}
               />
             </Grid>
@@ -584,7 +666,50 @@ export const PosPage: React.FC = () => {
             </Grid>
           </Grid>
 
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={1.5}>
+          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap mt={1.25}>
+            <Chip
+              size="small"
+              label="All Products"
+              color={quickFilter === 'ALL' ? 'primary' : 'default'}
+              onClick={() => setQuickFilter('ALL')}
+              clickable
+            />
+            <Chip
+              size="small"
+              icon={<Star size={13} />}
+              label={`Favorites (${favoriteProductIds.length})`}
+              color={quickFilter === 'FAVORITES' ? 'warning' : 'default'}
+              onClick={() => setQuickFilter('FAVORITES')}
+              clickable
+            />
+            <Chip
+              size="small"
+              icon={<Clock size={13} />}
+              label="Recently Sold"
+              color={quickFilter === 'RECENT' ? 'primary' : 'default'}
+              onClick={() => setQuickFilter('RECENT')}
+              clickable
+            />
+            <Chip
+              size="small"
+              icon={<Flame size={13} />}
+              label="Top Sellers"
+              color={quickFilter === 'FREQUENT' ? 'secondary' : 'default'}
+              onClick={() => setQuickFilter('FREQUENT')}
+              clickable
+            />
+          </Stack>
+
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={1.25}>
+            <Button
+              size="small"
+              variant="outlined"
+              color="primary"
+              startIcon={<Camera size={15} />}
+              onClick={() => setCameraScanOpen(true)}
+            >
+              Camera Scan
+            </Button>
             <Button
               size="small"
               variant={multiScanMode || scannedQueue.length > 0 ? 'contained' : 'outlined'}
@@ -600,6 +725,17 @@ export const PosPage: React.FC = () => {
             <Button size="small" variant="outlined" onClick={() => setBulkScanOpen(true)}>
               Paste Barcodes
             </Button>
+            <Tooltip title="USB/Bluetooth barcode scanners work anytime even when the barcode input is unfocused">
+              <Chip
+                size="small"
+                icon={<ScanBarcode size={13} />}
+                label={scannerWedgeEnabled ? 'Barcode Device: Ready' : 'Barcode Device: Manual'}
+                color={scannerWedgeEnabled ? 'success' : 'default'}
+                variant="outlined"
+                onClick={() => setScannerWedgeEnabled((v) => !v)}
+                clickable
+              />
+            </Tooltip>
             <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
             <Chip
               size="small"
@@ -768,19 +904,41 @@ export const PosPage: React.FC = () => {
           )}
         </GlassCard>
 
-        <Box sx={{ maxHeight: { lg: 'calc(100vh - 300px)' }, overflowY: 'auto', pr: 0.5 }}>
+        <Box sx={{ maxHeight: { lg: 'calc(100vh - 340px)' }, overflowY: 'auto', pr: 0.5 }}>
           {productsLoading ? (
             <GlassCard><TableSkeleton rows={5} /></GlassCard>
+          ) : filteredProducts.length === 0 ? (
+            <GlassCard>
+              <EmptyState
+                reason={search ? 'no-search' : 'no-records'}
+                illustration="products"
+                title={search ? `No products match "${search}"` : 'No matching products'}
+                description={
+                  quickFilter === 'FAVORITES'
+                    ? 'Star your fast-moving products using the ★ icon on any product card.'
+                    : 'Try clearing your category filter or search term.'
+                }
+                actionLabel="Show All Products"
+                onAction={() => {
+                  setSearch('');
+                  setSelectedCategoryId('ALL');
+                  setQuickFilter('ALL');
+                }}
+                compact
+              />
+            </GlassCard>
           ) : (
             <Grid container spacing={1.5}>
               {filteredProducts.map((p: any) => {
                 const outOfStock = p.stockQty <= 0;
+                const isFav = favoriteProductIds.includes(p.id);
                 return (
                   <Grid key={p.id} size={{ xs: 6, sm: 4, md: 4, xl: 3 }}>
                     <GlassCard
                       onClick={() => handleProductClick(p)}
                       sx={{
                         p: 1.5,
+                        position: 'relative',
                         cursor: outOfStock ? 'not-allowed' : 'pointer',
                         opacity: outOfStock ? 0.55 : 1,
                         height: '100%',
@@ -791,6 +949,25 @@ export const PosPage: React.FC = () => {
                         '&:hover': outOfStock ? {} : { transform: 'translateY(-2px)', borderColor: 'primary.main' },
                       }}
                     >
+                      <IconButton
+                        size="small"
+                        aria-label="Toggle favorite"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavoriteProduct(p.id);
+                        }}
+                        sx={{
+                          position: 'absolute',
+                          top: 6,
+                          right: 6,
+                          bgcolor: 'background.paper',
+                          boxShadow: 1,
+                          zIndex: 2,
+                          color: isFav ? '#F59E0B' : 'text.secondary',
+                        }}
+                      >
+                        <Star size={13} fill={isFav ? '#F59E0B' : 'none'} />
+                      </IconButton>
                       <Box>
                         {p.imageUrl ? (
                           <Box
@@ -1012,9 +1189,12 @@ export const PosPage: React.FC = () => {
           {/* Cart Items */}
           <Box sx={{ maxHeight: 310, overflowY: 'auto', minHeight: 120 }}>
             {cart.items.length === 0 ? (
-              <Box textAlign="center" py={4} color="text.secondary">
-                <Typography variant="body2">Cart is empty. Click a product or scan a barcode/IMEI.</Typography>
-              </Box>
+              <EmptyState
+                illustration="pos"
+                title="Ready to start billing"
+                description="Scan a barcode, search an IMEI, or tap any product card on the left."
+                compact
+              />
             ) : (
               <Stack spacing={1}>
                 {cart.items.map((item) => (
@@ -1403,6 +1583,15 @@ export const PosPage: React.FC = () => {
         open={Boolean(completedInvoice)}
         invoice={completedInvoice}
         onClose={() => setCompletedInvoice(null)}
+      />
+
+      <CameraBarcodeDialog
+        open={cameraScanOpen}
+        onClose={() => setCameraScanOpen(false)}
+        defaultContinuous={multiScanMode}
+        onDetect={(code) => {
+          void processScannedCode(code, multiScanMode);
+        }}
       />
     </Grid>
   );

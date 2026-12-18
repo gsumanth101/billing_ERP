@@ -28,6 +28,9 @@ export async function getDashboardSummary(branchId: string, startStr?: string, e
   const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
   const range = buildDateBounds(startStr, endStr);
+  const rangeDurationMs = Math.max(86400000, range.end.getTime() - range.start.getTime());
+  const prevStart = new Date(range.start.getTime() - rangeDurationMs);
+  const prevEnd = new Date(range.start.getTime() - 1);
 
   const [
     todayInvoices,
@@ -46,6 +49,9 @@ export async function getDashboardSummary(branchId: string, startStr?: string, e
     allTimeRevenueAgg,
     rangePayments,
     rangeStockMovements,
+    prevSalesAgg,
+    recentPurchases,
+    outstandingInvoicesList,
   ] = await Promise.all([
     prisma.invoice.findMany({
       where: {
@@ -143,6 +149,27 @@ export async function getDashboardSummary(branchId: string, startStr?: string, e
       },
       select: { quantityChange: true, createdAt: true },
     }),
+    prisma.invoice.aggregate({
+      where: {
+        branchId,
+        status: 'FINALIZED',
+        invoiceType: { in: ['SALE', 'SERVICE'] },
+        invoiceDate: { gte: prevStart, lte: prevEnd },
+      },
+      _sum: { grandTotal: true },
+    }),
+    prisma.purchaseInvoice.findMany({
+      where: { branchId },
+      orderBy: { createdAt: 'desc' },
+      take: 6,
+      include: { supplier: { select: { name: true } } },
+    }),
+    prisma.invoice.findMany({
+      where: { branchId, status: 'FINALIZED', balanceDue: { gt: 0 } },
+      include: { customer: { select: { id: true, name: true, mobile: true } } },
+      orderBy: { balanceDue: 'desc' },
+      take: 25,
+    }),
   ]);
 
   const todaySales = round2(todayInvoices.reduce((s, inv) => s + toNumber(inv.grandTotal), 0));
@@ -166,6 +193,9 @@ export async function getDashboardSummary(branchId: string, startStr?: string, e
 
   const lowStockCount = products.filter((p) => p.stockQty > 0 && p.stockQty <= p.minStockThreshold).length;
   const outOfStockCount = products.filter((p) => p.stockQty <= 0).length;
+  const inventoryValue = round2(
+    products.reduce((s, p) => s + Math.max(0, p.stockQty) * toNumber(p.purchasePrice), 0)
+  );
 
   // Sales trend by day
   const trendMap = new Map<string, { date: string; sales: number; profit: number; count: number }>();
@@ -202,6 +232,23 @@ export async function getDashboardSummary(branchId: string, startStr?: string, e
   const totalPurchases = round2(toNumber(rangePurchasesAgg._sum.grandTotal));
   const totalRevenue = round2(toNumber(allTimeRevenueAgg._sum.grandTotal));
   const rangeSales = round2(allRangeInvoices.reduce((s, inv) => s + toNumber(inv.grandTotal), 0));
+  const previousPeriodSales = round2(toNumber(prevSalesAgg._sum.grandTotal));
+  const salesGrowthPercent =
+    previousPeriodSales > 0 ? round2(((rangeSales - previousPeriodSales) / previousPeriodSales) * 100) : rangeSales > 0 ? 100 : 0;
+
+  const custDueMap = new Map<string, { customerId: string; customerName: string; mobile: string; balanceDue: number; invoices: number }>();
+  for (const inv of outstandingInvoicesList) {
+    const existing = custDueMap.get(inv.customerId) || {
+      customerId: inv.customerId,
+      customerName: inv.customer.name,
+      mobile: inv.customer.mobile,
+      balanceDue: 0,
+      invoices: 0,
+    };
+    existing.balanceDue = round2(existing.balanceDue + toNumber(inv.balanceDue));
+    existing.invoices += 1;
+    custDueMap.set(inv.customerId, existing);
+  }
   const rangeProfit = round2(
     allRangeInvoices.reduce((s, inv) => {
       const tax = toNumber(inv.taxTotal);
@@ -248,6 +295,9 @@ export async function getDashboardSummary(branchId: string, startStr?: string, e
       totalProducts: products.length,
       lowStockProducts: lowStockCount,
       outOfStockProducts: outOfStockCount,
+      inventoryValue,
+      previousPeriodSales,
+      salesGrowthPercent,
       pendingRepairJobs: pendingRepairs,
       completedServiceJobs: completedRepairs,
       totalCustomers: customerCount,
@@ -284,6 +334,18 @@ export async function getDashboardSummary(branchId: string, startStr?: string, e
       party: p.customer?.name || p.supplier?.name || '-',
       paymentDate: p.paymentDate,
     })),
+    recentPurchases: recentPurchases.map((pur) => ({
+      id: pur.id,
+      purchaseNumber: pur.purchaseNumber,
+      supplierName: pur.supplier?.name || '-',
+      grandTotal: toNumber(pur.grandTotal),
+      balanceDue: toNumber(pur.balanceDue),
+      paymentStatus: pur.paymentStatus,
+      purchaseDate: pur.purchaseDate,
+    })),
+    outstandingCustomers: Array.from(custDueMap.values())
+      .sort((a, b) => b.balanceDue - a.balanceDue)
+      .slice(0, 8),
   };
 }
 
@@ -629,6 +691,95 @@ export async function generateBusinessReport(
         title: 'Technician Performance Report',
         columns: ['Technician', 'Total Jobs', 'Delivered', 'Active', 'Service Revenue'],
         rows: Array.from(techMap.values()).map((t) => [t.name, t.total, t.delivered, t.active, t.revenue]),
+      };
+    }
+
+    case 'stock-aging': {
+      const products = await prisma.product.findMany({
+        where: { branchId, status: 'ACTIVE', stockQty: { gt: 0 } },
+        include: {
+          category: true,
+          stockMovements: {
+            where: { quantityChange: { gt: 0 } },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      const nowMs = Date.now();
+      return {
+        title: 'Stock Aging Report',
+        columns: ['SKU', 'Product', 'Category', 'Stock Qty', 'Stock Value', 'Days Since Last Inward', 'Age Bucket'],
+        rows: products.map((p) => {
+          const refDate = p.stockMovements[0]?.createdAt || p.createdAt;
+          const ageDays = Math.max(0, Math.floor((nowMs - new Date(refDate).getTime()) / 86400000));
+          const bucket = ageDays <= 30 ? '0-30 Days' : ageDays <= 60 ? '31-60 Days' : ageDays <= 90 ? '61-90 Days' : '90+ Days';
+          return [p.sku, p.name, p.category.name, p.stockQty, round2(p.stockQty * toNumber(p.purchasePrice)), ageDays, bucket];
+        }),
+      };
+    }
+
+    case 'service-profitability': {
+      const jobs = await prisma.repairJob.findMany({
+        where: { branchId, receivedAt: { gte: start, lte: end }, isBilled: true },
+        include: { customer: true, parts: true },
+        orderBy: { receivedAt: 'desc' },
+      });
+      return {
+        title: 'Service Profitability Report',
+        columns: ['Job #', 'Customer', 'Device', 'Labour + Service', 'Parts Cost', 'Final Total', 'Net Profit'],
+        rows: jobs.map((j) => {
+          const partsCost = round2(j.parts.reduce((s, p) => s + toNumber(p.unitCost) * p.quantity, 0));
+          const netRevenue = round2(toNumber(j.finalTotal) - toNumber(j.taxAmount));
+          const profit = round2(netRevenue - partsCost);
+          return [
+            j.jobNumber,
+            j.customer.name,
+            `${j.deviceBrand} ${j.deviceModel}`,
+            round2(toNumber(j.labourCharge) + toNumber(j.serviceCharge)),
+            partsCost,
+            toNumber(j.finalTotal),
+            profit,
+          ];
+        }),
+      };
+    }
+
+    case 'customer-insights': {
+      const customers = await prisma.customer.findMany({
+        where: { branchId, isActive: true, isWalkIn: false },
+        include: {
+          invoices: { where: { status: 'FINALIZED' }, orderBy: { invoiceDate: 'desc' } },
+          _count: { select: { repairJobs: true } },
+        },
+      });
+      return {
+        title: 'Customer Purchase Insights Report',
+        columns: ['Customer', 'Mobile', 'Invoices', 'Repair Jobs', 'Total Spent', 'Avg Bill Value', 'Outstanding'],
+        rows: customers.map((c) => {
+          const spent = round2(c.invoices.reduce((s, i) => s + toNumber(i.grandTotal), 0));
+          const due = round2(c.invoices.reduce((s, i) => s + toNumber(i.balanceDue), 0));
+          const avg = c.invoices.length > 0 ? round2(spent / c.invoices.length) : 0;
+          return [c.name, c.mobile, c.invoices.length, c._count.repairJobs, spent, avg, due];
+        }),
+      };
+    }
+
+    case 'supplier-payments': {
+      const suppliers = await prisma.supplier.findMany({
+        where: { branchId, isActive: true },
+        include: { purchaseInvoices: true },
+      });
+      return {
+        title: 'Supplier Payment Tracking Report',
+        columns: ['Supplier', 'Mobile', 'Purchases', 'Total Billed', 'Paid', 'Pending Payable'],
+        rows: suppliers.map((s) => {
+          const billed = round2(s.purchaseInvoices.reduce((acc, p) => acc + toNumber(p.grandTotal), 0));
+          const paid = round2(s.purchaseInvoices.reduce((acc, p) => acc + toNumber(p.paidAmount), 0));
+          const due = round2(s.purchaseInvoices.reduce((acc, p) => acc + toNumber(p.balanceDue), 0));
+          return [s.name, s.mobile, s.purchaseInvoices.length, billed, paid, due];
+        }),
       };
     }
 

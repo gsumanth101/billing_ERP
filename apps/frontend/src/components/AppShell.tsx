@@ -1,15 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   Avatar,
   Badge,
   Box,
   Breadcrumbs,
   Button,
   Chip,
+  Collapse,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
   Drawer,
   IconButton,
-  InputAdornment,
   Link,
   List,
   ListItemButton,
@@ -28,20 +33,25 @@ import {
 import {
   BarChart3,
   Bell,
+  BookOpen,
   Boxes,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CreditCard,
   DatabaseBackup,
   FileText,
   FolderTree,
   Keyboard,
+  KeyRound,
   Landmark,
   LayoutDashboard,
   LogOut,
   Maximize2,
   Moon,
   Plus,
+  QrCode,
   Receipt,
   Search,
   Settings,
@@ -56,11 +66,12 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { hasPermission, PERMISSIONS, PermissionKey } from '@mobileshop/shared';
+import { hasPermission, PERMISSIONS, PermissionKey, validatePassword } from '@mobileshop/shared';
 import { apiClient, resolveAssetUrl } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { useToast } from './ToastProvider';
 import { ShortcutsHelpDialog } from './ShortcutsHelpDialog';
+import { CommandPalette } from './CommandPalette';
 import { dispatchShortcutAction, isEditableElement } from '../utils/shortcuts';
 
 export type NavKey =
@@ -68,49 +79,56 @@ export type NavKey =
   | 'pos'
   | 'sales'
   | 'invoices'
-  | 'products'
-  | 'categories'
-  | 'inventory'
   | 'purchases'
+  | 'products'
+  | 'inventory'
+  | 'imei'
+  | 'categories'
   | 'customers'
   | 'suppliers'
   | 'repairs'
-  | 'payments'
   | 'expenses'
+  | 'payments'
   | 'accounts'
+  | 'cashbook'
   | 'reports'
   | 'users'
   | 'settings'
   | 'backups';
 
-interface NavItem {
+export interface NavItem {
   key: NavKey;
   label: string;
+  group: string;
   icon: React.ReactNode;
   permission?: PermissionKey | PermissionKey[];
   shortcut?: string;
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  { key: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={19} />, permission: PERMISSIONS.DASHBOARD_VIEW, shortcut: 'F12' },
-  { key: 'pos', label: 'Billing / POS', icon: <ShoppingCart size={19} />, permission: PERMISSIONS.POS_ACCESS, shortcut: 'F2' },
-  { key: 'sales', label: 'Sales', icon: <ShoppingBag size={19} />, permission: PERMISSIONS.SALES_VIEW, shortcut: 'Ctrl+H' },
-  { key: 'invoices', label: 'Invoices', icon: <FileText size={19} />, permission: PERMISSIONS.INVOICES_VIEW },
-  { key: 'purchases', label: 'Purchases', icon: <Truck size={19} />, permission: PERMISSIONS.PURCHASES_VIEW, shortcut: 'F6' },
-  { key: 'products', label: 'Products', icon: <Smartphone size={19} />, permission: PERMISSIONS.PRODUCTS_VIEW, shortcut: 'F3' },
-  { key: 'inventory', label: 'Inventory', icon: <Boxes size={19} />, permission: PERMISSIONS.INVENTORY_VIEW },
-  { key: 'categories', label: 'Categories', icon: <FolderTree size={19} />, permission: PERMISSIONS.PRODUCTS_VIEW },
-  { key: 'customers', label: 'Customers', icon: <Users size={19} />, permission: PERMISSIONS.CUSTOMERS_VIEW, shortcut: 'F4' },
-  { key: 'suppliers', label: 'Suppliers', icon: <UserCheck size={19} />, permission: PERMISSIONS.SUPPLIERS_VIEW },
-  { key: 'repairs', label: 'Mobile Servicing', icon: <Wrench size={19} />, permission: PERMISSIONS.REPAIRS_VIEW, shortcut: 'F7' },
-  { key: 'expenses', label: 'Expenses', icon: <Wallet size={19} />, permission: PERMISSIONS.EXPENSES_VIEW },
-  { key: 'payments', label: 'Payments', icon: <CreditCard size={19} />, permission: PERMISSIONS.PAYMENTS_VIEW, shortcut: 'F8' },
-  { key: 'accounts', label: 'Accounts', icon: <Landmark size={19} />, permission: PERMISSIONS.PAYMENTS_VIEW },
-  { key: 'reports', label: 'Reports', icon: <BarChart3 size={19} />, permission: PERMISSIONS.REPORTS_VIEW },
-  { key: 'users', label: 'Employees', icon: <Receipt size={19} />, permission: PERMISSIONS.USERS_VIEW },
-  { key: 'settings', label: 'Settings', icon: <Settings size={19} />, permission: PERMISSIONS.SETTINGS_VIEW },
-  { key: 'backups', label: 'Backup & Restore', icon: <DatabaseBackup size={19} />, permission: [PERMISSIONS.DATABASE_BACKUP, PERMISSIONS.DATABASE_RESTORE] },
+  { key: 'dashboard', group: 'Overview', label: 'Dashboard', icon: <LayoutDashboard size={18} />, permission: PERMISSIONS.DASHBOARD_VIEW, shortcut: 'F12' },
+  { key: 'pos', group: 'Sales & Billing', label: 'Billing / POS', icon: <ShoppingCart size={18} />, permission: PERMISSIONS.POS_ACCESS, shortcut: 'F2' },
+  { key: 'sales', group: 'Sales & Billing', label: 'Sales', icon: <ShoppingBag size={18} />, permission: PERMISSIONS.SALES_VIEW, shortcut: 'Ctrl+H' },
+  { key: 'invoices', group: 'Sales & Billing', label: 'Invoices', icon: <FileText size={18} />, permission: PERMISSIONS.INVOICES_VIEW },
+  { key: 'products', group: 'Catalog & Stock', label: 'Products', icon: <Smartphone size={18} />, permission: PERMISSIONS.PRODUCTS_VIEW, shortcut: 'F3' },
+  { key: 'categories', group: 'Catalog & Stock', label: 'Categories & Brands', icon: <FolderTree size={18} />, permission: PERMISSIONS.PRODUCTS_VIEW },
+  { key: 'inventory', group: 'Catalog & Stock', label: 'Inventory', icon: <Boxes size={18} />, permission: PERMISSIONS.INVENTORY_VIEW },
+  { key: 'imei', group: 'Catalog & Stock', label: 'IMEI & Serials', icon: <QrCode size={18} />, permission: PERMISSIONS.INVENTORY_VIEW },
+  { key: 'purchases', group: 'Catalog & Stock', label: 'Purchases', icon: <Truck size={18} />, permission: PERMISSIONS.PURCHASES_VIEW, shortcut: 'F6' },
+  { key: 'suppliers', group: 'Catalog & Stock', label: 'Suppliers', icon: <UserCheck size={18} />, permission: PERMISSIONS.SUPPLIERS_VIEW },
+  { key: 'customers', group: 'Customers & Service', label: 'Customers', icon: <Users size={18} />, permission: PERMISSIONS.CUSTOMERS_VIEW, shortcut: 'F4' },
+  { key: 'repairs', group: 'Customers & Service', label: 'Mobile Servicing', icon: <Wrench size={18} />, permission: PERMISSIONS.REPAIRS_VIEW, shortcut: 'F7' },
+  { key: 'payments', group: 'Finance & Reports', label: 'Payments', icon: <CreditCard size={18} />, permission: PERMISSIONS.PAYMENTS_VIEW, shortcut: 'F8' },
+  { key: 'expenses', group: 'Finance & Reports', label: 'Expenses', icon: <Wallet size={18} />, permission: PERMISSIONS.EXPENSES_VIEW },
+  { key: 'accounts', group: 'Finance & Reports', label: 'Financial Accounts', icon: <Landmark size={18} />, permission: PERMISSIONS.PAYMENTS_VIEW },
+  { key: 'cashbook', group: 'Finance & Reports', label: 'Cashbook', icon: <BookOpen size={18} />, permission: PERMISSIONS.PAYMENTS_VIEW },
+  { key: 'reports', group: 'Finance & Reports', label: 'Reports & Analytics', icon: <BarChart3 size={18} />, permission: PERMISSIONS.REPORTS_VIEW },
+  { key: 'users', group: 'Administration', label: 'Employees & Users', icon: <Receipt size={18} />, permission: PERMISSIONS.USERS_VIEW },
+  { key: 'settings', group: 'Administration', label: 'Settings', icon: <Settings size={18} />, permission: PERMISSIONS.SETTINGS_VIEW },
+  { key: 'backups', group: 'Administration', label: 'Backup & Restore', icon: <DatabaseBackup size={18} />, permission: [PERMISSIONS.DATABASE_BACKUP, PERMISSIONS.DATABASE_RESTORE] },
 ];
+
+const GROUP_ORDER = ['Overview', 'Sales & Billing', 'Catalog & Stock', 'Customers & Service', 'Finance & Reports', 'Administration'];
 
 interface AppShellProps {
   activePage: NavKey;
@@ -133,49 +151,34 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
     sidebarCollapsed,
     toggleSidebar,
     settings,
+    preferences,
     logout,
   } = useAppStore();
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchAnchor, setSearchAnchor] = useState<HTMLElement | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [profileAnchor, setProfileAnchor] = useState<HTMLElement | null>(null);
   const [quickAnchor, setQuickAnchor] = useState<HTMLElement | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [accountSecurityOpen, setAccountSecurityOpen] = useState(false);
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdLoading, setPwdLoading] = useState(false);
+  const [generatedRecKey, setGeneratedRecKey] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
-  const drawerWidth = sidebarCollapsed ? 74 : 244;
+  const drawerWidth = sidebarCollapsed ? 74 : 254;
 
   const { data: branches = [] } = useQuery({
     queryKey: ['branches'],
-    queryFn: async () => {
-      const res = await apiClient.get('/branches');
-      return res.data.data as Array<{ id: string; code: string; name: string }>;
-    },
+    queryFn: async () => (await apiClient.get('/branches')).data.data as Array<{ id: string; code: string; name: string }>,
   });
 
   const { data: alertsData } = useQuery({
     queryKey: ['inventory-alerts-bell', branchId],
-    queryFn: async () => {
-      const res = await apiClient.get('/inventory/valuation');
-      return res.data.data as {
-        lowStockCount: number;
-        outOfStockCount: number;
-        lowStock: Array<{ id: string; name: string; stockQty: number }>;
-        outOfStock: Array<{ id: string; name: string }>;
-      };
-    },
+    queryFn: async () => (await apiClient.get('/inventory/valuation')).data.data,
     refetchInterval: 60000,
-  });
-
-  const { data: globalSearch } = useQuery({
-    queryKey: ['global-search', searchQuery],
-    queryFn: async () => {
-      if (searchQuery.trim().length < 2) return null;
-      const res = await apiClient.get(`/search/global?q=${encodeURIComponent(searchQuery.trim())}`);
-      return res.data.data;
-    },
-    enabled: searchQuery.trim().length >= 2,
   });
 
   const alertCount = (alertsData?.lowStockCount || 0) + (alertsData?.outOfStockCount || 0);
@@ -194,7 +197,7 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
         await document.exitFullscreen();
       }
     } catch {
-      // Ignore if fullscreen API blocked
+      // Ignore if fullscreen blocked
     }
   };
 
@@ -203,8 +206,8 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
       const editable = isEditableElement(e.target);
 
       if (e.key === 'Escape') {
+        setPaletteOpen(false);
         setShortcutsOpen(false);
-        setSearchAnchor(null);
         setNotifAnchor(null);
         setProfileAnchor(null);
         setQuickAnchor(null);
@@ -224,9 +227,8 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
       }
       if (e.key === 'F3') {
         e.preventDefault();
-        if (activePage === 'pos') {
-          dispatchShortcutAction('product-search');
-        } else {
+        if (activePage === 'pos') dispatchShortcutAction('product-search');
+        else {
           onNavigate('products');
           setTimeout(() => dispatchShortcutAction('search'), 80);
         }
@@ -234,9 +236,8 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
       }
       if (e.key === 'F4') {
         e.preventDefault();
-        if (activePage === 'pos') {
-          dispatchShortcutAction('customer-search');
-        } else {
+        if (activePage === 'pos') dispatchShortcutAction('customer-search');
+        else {
           onNavigate('customers');
           setTimeout(() => dispatchShortcutAction('search'), 80);
         }
@@ -265,11 +266,8 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
       }
       if (e.key === 'F9') {
         e.preventDefault();
-        if (activePage !== 'pos') {
-          onNavigate('pos');
-        } else {
-          dispatchShortcutAction('complete-invoice');
-        }
+        if (activePage !== 'pos') onNavigate('pos');
+        else dispatchShortcutAction('complete-invoice');
         return;
       }
       if (e.key === 'F10') {
@@ -292,8 +290,7 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
         const key = e.key.toLowerCase();
         if (key === 'k') {
           e.preventDefault();
-          searchInputRef.current?.focus();
-          if (searchInputRef.current) setSearchAnchor(searchInputRef.current);
+          setPaletteOpen((prev) => !prev);
           return;
         }
         if (key === 'f') {
@@ -334,6 +331,15 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activePage, onNavigate, queryClient, showToast]);
 
+  const drawerBg =
+    preferences.sidebarStyle === 'solid'
+      ? isLight
+        ? '#FFFFFF'
+        : '#0D1322'
+      : isLight
+        ? 'rgba(255,255,255,0.84)'
+        : 'rgba(13,19,34,0.88)';
+
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
       <Drawer
@@ -341,18 +347,18 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
         sx={{
           width: drawerWidth,
           flexShrink: 0,
-          transition: 'width 200ms ease',
+          transition: 'width 180ms ease',
           '& .MuiDrawer-paper': {
             width: drawerWidth,
             boxSizing: 'border-box',
-            transition: 'width 200ms ease',
+            transition: 'width 180ms ease',
             overflowX: 'hidden',
             borderRadius: 0,
             borderTop: 0,
             borderBottom: 0,
             borderLeft: 0,
-            backgroundColor: isLight ? 'rgba(255,255,255,0.78)' : 'rgba(15,23,42,0.84)',
-            backdropFilter: 'blur(14px)',
+            backgroundColor: drawerBg,
+            backdropFilter: preferences.sidebarStyle === 'frosted' ? 'blur(14px)' : 'none',
           },
         }}
       >
@@ -362,18 +368,18 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
             alignItems: 'center',
             justifyContent: sidebarCollapsed ? 'center' : 'space-between',
             px: sidebarCollapsed ? 1 : 2,
-            py: 1.75,
-            minHeight: 66,
+            py: 1.5,
+            minHeight: 64,
           }}
         >
           {!sidebarCollapsed && (
-            <Stack direction="row" spacing={1.2} alignItems="center" sx={{ overflow: 'hidden' }}>
+            <Stack direction="row" spacing={1.25} alignItems="center" sx={{ overflow: 'hidden', minWidth: 0 }}>
               {settings?.logoUrl ? (
                 <Box
                   component="img"
                   src={resolveAssetUrl(settings.logoUrl)}
                   alt="Logo"
-                  sx={{ width: 32, height: 32, borderRadius: 1.5, objectFit: 'cover' }}
+                  sx={{ width: 32, height: 32, borderRadius: 1.5, objectFit: 'cover', flexShrink: 0 }}
                 />
               ) : (
                 <Box
@@ -381,13 +387,13 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
                     width: 34,
                     height: 34,
                     borderRadius: 2,
-                    background: 'linear-gradient(135deg, #2563EB, #0EA5E9)',
+                    background: 'linear-gradient(135deg, #4F46E5, #0891B2)',
                     color: '#fff',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     fontWeight: 800,
-                    fontSize: '0.9rem',
+                    fontSize: '0.88rem',
                     flexShrink: 0,
                   }}
                 >
@@ -399,7 +405,7 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
                   {settings?.shopName || 'MobileShop ERP'}
                 </Typography>
                 <Typography variant="caption" color="text.secondary" noWrap display="block">
-                  POS & Service Suite
+                  v2.0 Store Suite
                 </Typography>
               </Box>
             </Stack>
@@ -412,57 +418,82 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
         <Divider />
 
         <List sx={{ px: 1, py: 1, flex: 1, overflowY: 'auto' }}>
-          {visibleNavItems.map((item) => {
-            const selected = activePage === item.key;
+          {GROUP_ORDER.map((groupName) => {
+            const groupItems = visibleNavItems.filter((i) => i.group === groupName);
+            if (groupItems.length === 0) return null;
+            const isGroupCollapsed = Boolean(collapsedGroups[groupName]);
+
             return (
-              <Tooltip key={item.key} title={sidebarCollapsed ? item.label : ''} placement="right">
-                <ListItemButton
-                  selected={selected}
-                  onClick={() => onNavigate(item.key)}
-                  sx={{
-                    borderRadius: 2,
-                    mb: 0.4,
-                    px: sidebarCollapsed ? 1.5 : 1.75,
-                    justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
-                    minHeight: 40,
-                    ...(selected
-                      ? {
-                          background: 'linear-gradient(135deg, rgba(37,99,235,0.16), rgba(14,165,233,0.14))',
-                          color: 'primary.main',
-                          '& .MuiListItemIcon-root': { color: 'primary.main' },
-                        }
-                      : {}),
-                  }}
-                >
-                  <ListItemIcon sx={{ minWidth: sidebarCollapsed ? 0 : 34, color: 'text.secondary' }}>
-                    {item.icon}
-                  </ListItemIcon>
-                  {!sidebarCollapsed && (
-                    <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ width: '100%' }}>
-                      <ListItemText
-                        primary={item.label}
-                        primaryTypographyProps={{ fontSize: '0.86rem', fontWeight: selected ? 600 : 500 }}
-                      />
-                      {item.shortcut && (
-                        <Typography
-                          variant="caption"
+              <Box key={groupName} mb={sidebarCollapsed ? 0.5 : 1.25}>
+                {!sidebarCollapsed && groupName !== 'Overview' && (
+                  <ListItemButton
+                    onClick={() => setCollapsedGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }))}
+                    sx={{ py: 0.4, px: 1.25, borderRadius: 1.5, mb: 0.25 }}
+                  >
+                    <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ fontSize: '0.68rem', letterSpacing: '0.06em', textTransform: 'uppercase', flex: 1 }}>
+                      {groupName}
+                    </Typography>
+                    {isGroupCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  </ListItemButton>
+                )}
+
+                <Collapse in={sidebarCollapsed || !isGroupCollapsed} timeout="auto">
+                  {groupItems.map((item) => {
+                    const selected = activePage === item.key;
+                    return (
+                      <Tooltip key={item.key} title={sidebarCollapsed ? item.label : ''} placement="right">
+                        <ListItemButton
+                          selected={selected}
+                          onClick={() => onNavigate(item.key)}
                           sx={{
-                            fontSize: '0.67rem',
-                            px: 0.6,
-                            py: 0.1,
-                            borderRadius: 1,
-                            bgcolor: 'rgba(148,163,184,0.16)',
-                            color: 'text.secondary',
-                            fontFamily: 'monospace',
+                            borderRadius: 2,
+                            mb: 0.3,
+                            px: sidebarCollapsed ? 1.5 : 1.5,
+                            justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+                            minHeight: 36,
+                            ...(selected
+                              ? {
+                                  background: 'linear-gradient(135deg, rgba(79,70,229,0.14), rgba(8,145,178,0.10))',
+                                  color: 'primary.main',
+                                  '& .MuiListItemIcon-root': { color: 'primary.main' },
+                                }
+                              : {}),
                           }}
                         >
-                          {item.shortcut}
-                        </Typography>
-                      )}
-                    </Stack>
-                  )}
-                </ListItemButton>
-              </Tooltip>
+                          <ListItemIcon sx={{ minWidth: sidebarCollapsed ? 0 : 30, color: 'text.secondary' }}>
+                            {item.icon}
+                          </ListItemIcon>
+                          {!sidebarCollapsed && (
+                            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ width: '100%', minWidth: 0 }}>
+                              <ListItemText
+                                primary={item.label}
+                                primaryTypographyProps={{ fontSize: '0.83rem', fontWeight: selected ? 600 : 500, noWrap: true }}
+                              />
+                              {item.shortcut && (
+                                <Typography
+                                  variant="caption"
+                                  sx={{
+                                    fontSize: '0.65rem',
+                                    px: 0.55,
+                                    py: 0.05,
+                                    borderRadius: 1,
+                                    bgcolor: 'rgba(148,163,184,0.15)',
+                                    color: 'text.secondary',
+                                    fontFamily: 'monospace',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {item.shortcut}
+                                </Typography>
+                              )}
+                            </Stack>
+                          )}
+                        </ListItemButton>
+                      </Tooltip>
+                    );
+                  })}
+                </Collapse>
+              </Box>
             );
           })}
         </List>
@@ -475,134 +506,43 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
             position: 'sticky',
             top: 0,
             zIndex: 10,
-            px: 3,
-            py: 1.25,
-            minHeight: 66,
+            px: { xs: 2, md: 3 },
+            py: 1.15,
+            minHeight: 62,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 2,
+            gap: 1.5,
             borderBottom: `1px solid ${theme.palette.divider}`,
-            backgroundColor: isLight ? 'rgba(255,255,255,0.72)' : 'rgba(11,17,32,0.78)',
+            backgroundColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(9,13,22,0.86)',
             backdropFilter: 'blur(12px)',
           }}
         >
-          {/* Global Search */}
-          <TextField
-            size="small"
-            inputRef={searchInputRef}
-            placeholder="Global Search (Ctrl+K) — products, IMEI, customers, invoices..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              if (!searchAnchor) setSearchAnchor(e.currentTarget);
+          {/* Command Palette Search Trigger */}
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={() => setPaletteOpen(true)}
+            startIcon={<Search size={15} />}
+            sx={{
+              flex: 1,
+              minWidth: 160,
+              maxWidth: 340,
+              justifyContent: 'space-between',
+              color: 'text.secondary',
+              borderColor: 'divider',
+              bgcolor: isLight ? 'rgba(248,250,252,0.9)' : 'rgba(255,255,255,0.03)',
+              height: 36,
+              px: 1.5,
+              fontWeight: 400,
+              overflow: 'hidden',
             }}
-            onFocus={(e) => setSearchAnchor(e.currentTarget)}
-            sx={{ flex: 1, minWidth: 160, maxWidth: 330 }}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Search size={16} />
-                </InputAdornment>
-              ),
-            }}
-          />
-
-          <Popover
-            open={Boolean(searchAnchor) && searchQuery.trim().length >= 2 && Boolean(globalSearch)}
-            anchorEl={searchAnchor}
-            onClose={() => setSearchAnchor(null)}
-            anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-            disableAutoFocus
-            disableEnforceFocus
           >
-            <Box sx={{ p: 2, width: 420, maxHeight: 420, overflowY: 'auto' }}>
-              {globalSearch && (
-                <Stack spacing={1.5}>
-                  {globalSearch.products?.length > 0 && (
-                    <Box>
-                      <Typography variant="caption" fontWeight={700} color="text.secondary">PRODUCTS</Typography>
-                      {globalSearch.products.map((p: any) => (
-                        <MenuItem
-                          key={p.id}
-                          onClick={() => {
-                            setSearchAnchor(null);
-                            onNavigate('products');
-                          }}
-                        >
-                          {p.name} ({p.sku}) — Stock: {p.stockQty}
-                        </MenuItem>
-                      ))}
-                    </Box>
-                  )}
-                  {globalSearch.devices?.length > 0 && (
-                    <Box>
-                      <Typography variant="caption" fontWeight={700} color="text.secondary">IMEI / SERIAL DEVICES</Typography>
-                      {globalSearch.devices.map((d: any) => (
-                        <MenuItem
-                          key={d.id}
-                          onClick={() => {
-                            setSearchAnchor(null);
-                            onNavigate('inventory');
-                          }}
-                        >
-                          {d.imei1 || d.serialNumber} — {d.product?.name} ({d.status})
-                        </MenuItem>
-                      ))}
-                    </Box>
-                  )}
-                  {globalSearch.customers?.length > 0 && (
-                    <Box>
-                      <Typography variant="caption" fontWeight={700} color="text.secondary">CUSTOMERS</Typography>
-                      {globalSearch.customers.map((c: any) => (
-                        <MenuItem
-                          key={c.id}
-                          onClick={() => {
-                            setSearchAnchor(null);
-                            onNavigate('customers');
-                          }}
-                        >
-                          {c.name} ({c.mobile})
-                        </MenuItem>
-                      ))}
-                    </Box>
-                  )}
-                  {globalSearch.invoices?.length > 0 && (
-                    <Box>
-                      <Typography variant="caption" fontWeight={700} color="text.secondary">INVOICES</Typography>
-                      {globalSearch.invoices.map((i: any) => (
-                        <MenuItem
-                          key={i.id}
-                          onClick={() => {
-                            setSearchAnchor(null);
-                            onNavigate('invoices');
-                          }}
-                        >
-                          {i.invoiceNumber} — {i.paymentStatus}
-                        </MenuItem>
-                      ))}
-                    </Box>
-                  )}
-                  {globalSearch.repairs?.length > 0 && (
-                    <Box>
-                      <Typography variant="caption" fontWeight={700} color="text.secondary">REPAIR JOBS</Typography>
-                      {globalSearch.repairs.map((r: any) => (
-                        <MenuItem
-                          key={r.id}
-                          onClick={() => {
-                            setSearchAnchor(null);
-                            onNavigate('repairs');
-                          }}
-                        >
-                          {r.jobNumber} — {r.deviceBrand} {r.deviceModel} ({r.status})
-                        </MenuItem>
-                      ))}
-                    </Box>
-                  )}
-                </Stack>
-              )}
+            <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', mr: 1 }}>
+              Search products, IMEI, customers, invoices...
             </Box>
-          </Popover>
+            <Chip size="small" label="Ctrl+K" sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace', flexShrink: 0 }} />
+          </Button>
 
           {/* Right Quick Actions & Profile */}
           <Stack direction="row" spacing={1} alignItems="center" sx={{ flexShrink: 0 }}>
@@ -612,9 +552,9 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
                 variant="contained"
                 startIcon={<ShoppingCart size={15} />}
                 onClick={() => onNavigate('pos')}
-                sx={{ height: 34, px: 1.5, borderRadius: 2.5, fontSize: '0.8rem', whiteSpace: 'nowrap' }}
+                sx={{ height: 34, px: 1.5 }}
               >
-                Quick POS (F2)
+                New Sale (F2)
               </Button>
             )}
             <Button
@@ -622,29 +562,18 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
               variant="outlined"
               startIcon={<Plus size={15} />}
               onClick={(e) => setQuickAnchor(e.currentTarget)}
-              sx={{ height: 34, px: 1.5, borderRadius: 2.5, fontSize: '0.8rem', whiteSpace: 'nowrap' }}
+              sx={{ height: 34, px: 1.5 }}
             >
               Quick Action
             </Button>
             <Menu anchorEl={quickAnchor} open={Boolean(quickAnchor)} onClose={() => setQuickAnchor(null)}>
-              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('pos'); }}>
-                New Sale / Invoice (F2)
-              </MenuItem>
-              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('purchases'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>
-                New Stock Purchase (F6)
-              </MenuItem>
-              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('repairs'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>
-                New Repair Intake (F7)
-              </MenuItem>
-              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('payments'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>
-                Collect Payment (F8)
-              </MenuItem>
-              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('products'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>
-                Add Product (F3)
-              </MenuItem>
-              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('customers'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>
-                Register Customer (F4)
-              </MenuItem>
+              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('pos'); }}>New Sale (F2)</MenuItem>
+              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('purchases'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>New Purchase (F6)</MenuItem>
+              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('products'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>Add Product (F3)</MenuItem>
+              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('customers'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>Add Customer (F4)</MenuItem>
+              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('repairs'); setTimeout(() => dispatchShortcutAction('new-record'), 80); }}>New Service Request (F7)</MenuItem>
+              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('payments'); }}>Record Payment (F8)</MenuItem>
+              <MenuItem onClick={() => { setQuickAnchor(null); onNavigate('reports'); }}>View Reports</MenuItem>
             </Menu>
 
             <Tooltip title="Keyboard Shortcuts (F1)">
@@ -655,7 +584,7 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
 
             <Tooltip title="Toggle Full Screen (F11)">
               <IconButton onClick={handleToggleFullscreen} size="small">
-                <Maximize2 size={17} />
+                <Maximize2 size={16} />
               </IconButton>
             </Tooltip>
 
@@ -664,12 +593,10 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
                 size="small"
                 value={branchId || branches[0]?.id || ''}
                 onChange={(e) => setBranchId(e.target.value)}
-                sx={{ minWidth: 115, maxWidth: 170, height: 34, fontSize: '0.8rem' }}
+                sx={{ minWidth: 110, maxWidth: 165, height: 34, fontSize: '0.8rem' }}
               >
                 {branches.map((b) => (
-                  <MenuItem key={b.id} value={b.id}>
-                    {b.name}
-                  </MenuItem>
+                  <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>
                 ))}
               </Select>
             )}
@@ -680,7 +607,7 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
               </IconButton>
             </Tooltip>
 
-            <Tooltip title="Notifications">
+            <Tooltip title="Notifications & Stock Alerts">
               <IconButton size="small" onClick={(e) => setNotifAnchor(e.currentTarget)}>
                 <Badge badgeContent={alertCount} color="error">
                   <Bell size={18} />
@@ -695,39 +622,31 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
               anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
             >
               <Box sx={{ p: 2, width: 320 }}>
-                <Typography variant="subtitle2" mb={1}>
-                  Stock & System Alerts
-                </Typography>
+                <Typography variant="subtitle2" mb={1}>Stock &amp; System Alerts</Typography>
                 {alertCount === 0 ? (
                   <Typography variant="body2" color="text.secondary">
                     All inventory levels are healthy.
                   </Typography>
                 ) : (
                   <Stack spacing={1}>
-                    {alertsData?.outOfStock?.slice(0, 5).map((p) => (
+                    {alertsData?.outOfStock?.slice(0, 5).map((p: any) => (
                       <Chip
                         key={p.id}
                         size="small"
                         color="error"
                         variant="outlined"
                         label={`Out of stock: ${p.name}`}
-                        onClick={() => {
-                          setNotifAnchor(null);
-                          onNavigate('inventory');
-                        }}
+                        onClick={() => { setNotifAnchor(null); onNavigate('inventory'); }}
                       />
                     ))}
-                    {alertsData?.lowStock?.slice(0, 5).map((p) => (
+                    {alertsData?.lowStock?.slice(0, 5).map((p: any) => (
                       <Chip
                         key={p.id}
                         size="small"
                         color="warning"
                         variant="outlined"
                         label={`Low stock (${p.stockQty}): ${p.name}`}
-                        onClick={() => {
-                          setNotifAnchor(null);
-                          onNavigate('inventory');
-                        }}
+                        onClick={() => { setNotifAnchor(null); onNavigate('inventory'); }}
                       />
                     ))}
                   </Stack>
@@ -736,16 +655,12 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
             </Popover>
 
             <IconButton size="small" onClick={(e) => setProfileAnchor(e.currentTarget)}>
-              <Avatar sx={{ width: 32, height: 32, bgcolor: 'primary.main', fontSize: '0.85rem' }}>
+              <Avatar sx={{ width: 32, height: 32, bgcolor: 'primary.main', fontSize: '0.82rem', fontWeight: 700 }}>
                 {user?.fullName?.slice(0, 2).toUpperCase() || 'US'}
               </Avatar>
             </IconButton>
 
-            <Menu
-              anchorEl={profileAnchor}
-              open={Boolean(profileAnchor)}
-              onClose={() => setProfileAnchor(null)}
-            >
+            <Menu anchorEl={profileAnchor} open={Boolean(profileAnchor)} onClose={() => setProfileAnchor(null)}>
               <Box sx={{ px: 2, py: 1 }}>
                 <Typography variant="subtitle2">{user?.fullName}</Typography>
                 <Typography variant="caption" color="text.secondary">
@@ -753,21 +668,28 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
                 </Typography>
               </Box>
               <Divider />
-              <MenuItem
-                onClick={() => {
-                  setProfileAnchor(null);
-                  onNavigate('settings');
-                }}
-              >
+              <MenuItem onClick={() => { setProfileAnchor(null); onNavigate('settings'); }}>
                 <ListItemIcon><Settings size={16} /></ListItemIcon>
-                Settings
+                Settings &amp; Preferences
               </MenuItem>
               <MenuItem
                 onClick={() => {
                   setProfileAnchor(null);
-                  logout();
+                  setCurrentPwd('');
+                  setNewPwd('');
+                  setConfirmPwd('');
+                  setGeneratedRecKey('');
+                  setAccountSecurityOpen(true);
                 }}
               >
+                <ListItemIcon><KeyRound size={16} /></ListItemIcon>
+                Change Password &amp; Recovery
+              </MenuItem>
+              <MenuItem onClick={() => { setProfileAnchor(null); onNavigate('backups'); }}>
+                <ListItemIcon><DatabaseBackup size={16} /></ListItemIcon>
+                Backup &amp; Restore
+              </MenuItem>
+              <MenuItem onClick={() => { setProfileAnchor(null); logout(); }}>
                 <ListItemIcon><LogOut size={16} /></ListItemIcon>
                 Sign Out
               </MenuItem>
@@ -775,40 +697,41 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
           </Stack>
         </Box>
 
-        {/* Breadcrumb & Recently Visited Screens Strip */}
+        {/* Breadcrumb & Recently Visited Screens */}
         <Box
           sx={{
             px: { xs: 2, md: 3 },
-            py: 0.9,
+            py: 0.85,
             borderBottom: `1px solid ${theme.palette.divider}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: 1,
-            backgroundColor: isLight ? 'rgba(248,250,252,0.72)' : 'rgba(15,23,42,0.5)',
+            backgroundColor: isLight ? 'rgba(248,250,252,0.75)' : 'rgba(13,19,34,0.55)',
           }}
         >
-          <Breadcrumbs aria-label="breadcrumb" sx={{ fontSize: '0.82rem' }}>
+          <Breadcrumbs aria-label="breadcrumb" sx={{ fontSize: '0.8rem' }}>
             <Link
               component="button"
               underline="hover"
               color="inherit"
               onClick={() => onNavigate('dashboard')}
-              sx={{ fontSize: '0.82rem', cursor: 'pointer' }}
+              sx={{ fontSize: '0.8rem', cursor: 'pointer' }}
             >
               Home
             </Link>
-            <Typography color="text.primary" sx={{ fontSize: '0.82rem', fontWeight: 600 }}>
+            <Typography variant="caption" color="text.secondary">
+              {activeNavItem.group}
+            </Typography>
+            <Typography color="text.primary" sx={{ fontSize: '0.8rem', fontWeight: 600 }}>
               {activeNavItem.label}
             </Typography>
           </Breadcrumbs>
 
           {recentPages.filter((k) => k !== activePage).length > 0 && (
             <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-              <Typography variant="caption" color="text.secondary">
-                Recent:
-              </Typography>
+              <Typography variant="caption" color="text.secondary">Recent:</Typography>
               {recentPages
                 .filter((k) => k !== activePage)
                 .slice(0, 4)
@@ -832,11 +755,108 @@ export const AppShell: React.FC<AppShellProps> = ({ activePage, recentPages = []
         </Box>
 
         {/* Main Workspace */}
-        <Box component="main" sx={{ flex: 1, p: { xs: 2, md: 3 }, overflowX: 'hidden' }}>
+        <Box component="main" sx={{ flex: 1, p: { xs: 2, md: 3 }, overflowX: 'hidden', minWidth: 0 }}>
           {children}
         </Box>
       </Box>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={onNavigate} />
       <ShortcutsHelpDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <Dialog open={accountSecurityOpen} onClose={() => setAccountSecurityOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Account Password &amp; Recovery Key</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2.5}>
+            <Stack spacing={1.5}>
+              <Typography variant="subtitle2">Change Sign-In Password</Typography>
+              <TextField
+                label="Current Password"
+                type="password"
+                size="small"
+                value={currentPwd}
+                onChange={(e) => setCurrentPwd(e.target.value)}
+                fullWidth
+              />
+              <TextField
+                label="New Password"
+                type="password"
+                size="small"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+                error={Boolean(newPwd && validatePassword(newPwd, 6))}
+                helperText="Minimum 6 characters"
+                fullWidth
+              />
+              <TextField
+                label="Confirm New Password"
+                type="password"
+                size="small"
+                value={confirmPwd}
+                onChange={(e) => setConfirmPwd(e.target.value)}
+                error={Boolean(confirmPwd && confirmPwd !== newPwd)}
+                helperText={confirmPwd && confirmPwd !== newPwd ? 'Passwords do not match' : undefined}
+                fullWidth
+              />
+              <Button
+                variant="contained"
+                size="small"
+                disabled={pwdLoading || !currentPwd || newPwd.length < 6 || newPwd !== confirmPwd}
+                onClick={async () => {
+                  setPwdLoading(true);
+                  try {
+                    await apiClient.post('/auth/change-password', {
+                      currentPassword: currentPwd,
+                      newPassword: newPwd,
+                    });
+                    showToast('Password updated successfully!', 'success');
+                    setCurrentPwd('');
+                    setNewPwd('');
+                    setConfirmPwd('');
+                  } catch (err: any) {
+                    showToast(err.message, 'error');
+                  } finally {
+                    setPwdLoading(false);
+                  }
+                }}
+              >
+                {pwdLoading ? 'Updating...' : 'Update Password'}
+              </Button>
+            </Stack>
+
+            <Divider />
+
+            <Stack spacing={1}>
+              <Typography variant="subtitle2">Offline Recovery Key (If You Forget Password)</Typography>
+              <Typography variant="caption" color="text.secondary">
+                Generate a personal Recovery Key to reset your password offline from the Sign In screen.
+              </Typography>
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={async () => {
+                  try {
+                    const res = await apiClient.post('/auth/recovery-key', {});
+                    setGeneratedRecKey(res.data.data.recoveryKey);
+                    showToast('New Recovery Key generated. Save it safely!', 'success');
+                  } catch (err: any) {
+                    showToast(err.message, 'error');
+                  }
+                }}
+              >
+                Generate New Recovery Key
+              </Button>
+              {generatedRecKey && (
+                <Alert severity="success">
+                  Save this Recovery Key: <strong>{generatedRecKey}</strong>
+                </Alert>
+              )}
+            </Stack>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAccountSecurityOpen(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

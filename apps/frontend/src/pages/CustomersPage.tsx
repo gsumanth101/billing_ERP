@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import {
-  Box,
   Button,
   Chip,
   Dialog,
@@ -15,21 +14,29 @@ import {
   TableBody,
   TableCell,
   TableHead,
-  TablePagination,
   TableRow,
   TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Download, Edit, FileSpreadsheet, FileText, Plus } from 'lucide-react';
-import { INDIAN_STATES } from '@mobileshop/shared';
+import { Archive, Edit, FileText, Plus } from 'lucide-react';
+import {
+  INDIAN_STATES,
+  collapseWhitespace,
+  formatGstinInput,
+  formatPhoneInput,
+  validateEmail,
+  validateGstin,
+  validatePhone,
+} from '@mobileshop/shared';
 import { apiClient, getApiBaseUrl } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
-import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { NumberField } from '../components/NumberField';
-import { usePagination } from '../hooks/usePagination';
+import { PageHeader } from '../components/PageHeader';
+import { DataColumn, DataTable } from '../components/DataTable';
+import { RecordDrawer } from '../components/RecordDrawer';
 import { useShortcutListener } from '../utils/shortcuts';
 
 const emptyCustomer = {
@@ -52,18 +59,66 @@ export const CustomersPage: React.FC = () => {
   const currency = settings?.currencySymbol || '₹';
 
   const [q, setQ] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyCustomer);
   const [statementId, setStatementId] = useState<string | null>(null);
 
-  const { data: customers = [] } = useQuery({
+  const { data: customers = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['customers-list', branchId, q],
     queryFn: async () => (await apiClient.get(`/customers?q=${encodeURIComponent(q)}`)).data.data,
   });
 
-  const pag = usePagination<any>(customers);
+  const { data: customerDetail } = useQuery({
+    queryKey: ['customer-detail', statementId],
+    queryFn: async () => (await apiClient.get(`/customers/${statementId}`)).data.data,
+    enabled: Boolean(statementId),
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const cleanName = collapseWhitespace(form.name);
+      if (!cleanName) throw new Error('Customer name is required.');
+      const mobErr = validatePhone(form.mobile, true);
+      if (mobErr) throw new Error(mobErr);
+      const altErr = form.altMobile ? validatePhone(form.altMobile, false) : '';
+      if (altErr) throw new Error(altErr);
+      const mailErr = form.email ? validateEmail(form.email, false) : '';
+      if (mailErr) throw new Error(mailErr);
+      const gstErr = form.gstin ? validateGstin(form.gstin, false) : '';
+      if (gstErr) throw new Error(gstErr);
+
+      const payload = {
+        ...form,
+        name: cleanName,
+        mobile: form.mobile.trim(),
+        altMobile: form.altMobile.trim(),
+        email: form.email.trim(),
+        gstin: formatGstinInput(form.gstin),
+        address: form.address.trim(),
+      };
+      if (editingId) return (await apiClient.put(`/customers/${editingId}`, payload)).data.data;
+      return (await apiClient.post('/customers', payload)).data.data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['customers-list'] });
+      qc.invalidateQueries({ queryKey: ['customers-pos'] });
+      setDialogOpen(false);
+      showToast(editingId ? 'Customer updated.' : 'Customer registered.', 'success');
+    },
+    onError: (err: any) => showToast(err.message, 'error'),
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: async (id: string) => (await apiClient.delete(`/customers/${id}`)).data,
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['customers-list'] });
+      showToast(res.message || 'Customer archived/removed.', 'info');
+    },
+    onError: (err: any) => showToast(err.message, 'error'),
+  });
 
   useShortcutListener(
     {
@@ -87,58 +142,116 @@ export const CustomersPage: React.FC = () => {
   const exportCustomersUrl = (fmt: 'xlsx' | 'csv') =>
     `${getApiBaseUrl()}/customers/export?format=${fmt}&q=${encodeURIComponent(q)}&token=${encodeURIComponent(token || '')}`;
 
-  const { data: customerDetail } = useQuery({
-    queryKey: ['customer-detail', statementId],
-    queryFn: async () => (await apiClient.get(`/customers/${statementId}`)).data.data,
-    enabled: Boolean(statementId),
-  });
+  const visibleCustomers = typeFilter
+    ? customers.filter((c: any) => c.customerType === typeFilter)
+    : customers;
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (editingId) return (await apiClient.put(`/customers/${editingId}`, form)).data.data;
-      return (await apiClient.post('/customers', form)).data.data;
+  const columns: DataColumn<any>[] = [
+    {
+      id: 'name',
+      label: 'Customer Name',
+      sortable: true,
+      sortValue: (c) => c.name,
+      exportValue: (c) => c.name,
+      render: (c) => <Typography variant="body2" fontWeight={600}>{c.name}</Typography>,
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['customers-list'] });
-      qc.invalidateQueries({ queryKey: ['customers-pos'] });
-      setDialogOpen(false);
-      showToast(editingId ? 'Customer updated.' : 'Customer registered.', 'success');
+    {
+      id: 'mobile',
+      label: 'Mobile',
+      sortable: true,
+      sortValue: (c) => c.mobile,
+      exportValue: (c) => c.mobile,
+      render: (c) => c.mobile,
     },
-    onError: (err: any) => showToast(err.message, 'error'),
-  });
-
-  const archiveMutation = useMutation({
-    mutationFn: async (id: string) => (await apiClient.delete(`/customers/${id}`)).data,
-    onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ['customers-list'] });
-      showToast(res.message || 'Customer archived/removed.', 'info');
+    {
+      id: 'type',
+      label: 'Type',
+      sortable: true,
+      sortValue: (c) => c.customerType,
+      exportValue: (c) => c.customerType,
+      render: (c) => <Chip size="small" label={c.customerType} variant="outlined" />,
     },
-    onError: (err: any) => showToast(err.message, 'error'),
-  });
+    {
+      id: 'invoices',
+      label: 'Invoices',
+      align: 'right',
+      sortable: true,
+      sortValue: (c) => c._count?.invoices ?? 0,
+      exportValue: (c) => c._count?.invoices ?? 0,
+      render: (c) => c._count?.invoices ?? 0,
+    },
+    {
+      id: 'totalPurchased',
+      label: 'Total Purchased',
+      align: 'right',
+      sortable: true,
+      sortValue: (c) => Number(c.totalPurchased || 0),
+      exportValue: (c) => Number(c.totalPurchased || 0),
+      render: (c) => <Typography variant="body2" className="tabular-nums">{currency}{Number(c.totalPurchased || 0).toFixed(2)}</Typography>,
+    },
+    {
+      id: 'outstandingBalance',
+      label: 'Outstanding',
+      align: 'right',
+      sortable: true,
+      sortValue: (c) => Number(c.outstandingBalance || 0),
+      exportValue: (c) => Number(c.outstandingBalance || 0),
+      render: (c) => (
+        <Typography color={c.outstandingBalance > 0 ? 'error.main' : 'text.primary'} fontWeight={600} variant="body2" className="tabular-nums">
+          {currency}{Number(c.outstandingBalance || 0).toFixed(2)}
+        </Typography>
+      ),
+    },
+    {
+      id: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (c) => (
+        <Stack direction="row" spacing={0.25} justifyContent="flex-end" onClick={(e) => e.stopPropagation()}>
+          <Tooltip title="Statement & History">
+            <IconButton size="small" onClick={() => setStatementId(c.id)}><FileText size={16} /></IconButton>
+          </Tooltip>
+          {!c.isWalkIn && (
+            <>
+              <Tooltip title="Edit">
+                <IconButton
+                  size="small"
+                  onClick={() => {
+                    setEditingId(c.id);
+                    setForm({
+                      name: c.name,
+                      mobile: c.mobile,
+                      altMobile: c.altMobile || '',
+                      email: c.email || '',
+                      address: c.address || '',
+                      state: c.state || 'Karnataka',
+                      gstin: c.gstin || '',
+                      customerType: c.customerType,
+                      discountPercent: Number(c.discountPercent || 0),
+                      notes: c.notes || '',
+                    });
+                    setDialogOpen(true);
+                  }}
+                >
+                  <Edit size={16} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Archive / Delete">
+                <IconButton size="small" color="error" onClick={() => archiveMutation.mutate(c.id)}><Archive size={16} /></IconButton>
+              </Tooltip>
+            </>
+          )}
+        </Stack>
+      ),
+    },
+  ];
 
   return (
     <Stack spacing={2.5}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2}>
-        <Box>
-          <Typography variant="h4">Customers</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Centralized customer directory, purchase history, outstanding dues, and statements
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1.25} flexWrap="wrap">
-          <TextField
-            size="small"
-            inputRef={searchRef}
-            placeholder="Search name or mobile (Ctrl+F)..."
-            value={q}
-            onChange={(e) => { setQ(e.target.value); pag.resetPage(); }}
-          />
-          <Button variant="outlined" startIcon={<FileSpreadsheet size={16} />} href={exportCustomersUrl('xlsx')} target="_blank">
-            Excel
-          </Button>
-          <Button variant="outlined" startIcon={<Download size={16} />} href={exportCustomersUrl('csv')} target="_blank">
-            CSV
-          </Button>
+      <PageHeader
+        title="Customers"
+        subtitle="Manage customer profiles, purchase history, repair history, and outstanding dues"
+        actions={
           <Button
             variant="contained"
             startIcon={<Plus size={18} />}
@@ -150,105 +263,95 @@ export const CustomersPage: React.FC = () => {
           >
             Add Customer (Ctrl+N)
           </Button>
-        </Stack>
-      </Stack>
+        }
+      />
 
-      <GlassCard sx={{ overflowX: 'auto' }}>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Name</TableCell>
-              <TableCell>Mobile</TableCell>
-              <TableCell>Type</TableCell>
-              <TableCell align="right">Invoices</TableCell>
-              <TableCell align="right">Total Purchased</TableCell>
-              <TableCell align="right">Outstanding</TableCell>
-              <TableCell align="right">Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {pag.pagedRows.map((c: any) => (
-              <TableRow key={c.id} hover>
-                <TableCell sx={{ fontWeight: 600 }}>{c.name}</TableCell>
-                <TableCell>{c.mobile}</TableCell>
-                <TableCell><Chip size="small" label={c.customerType} variant="outlined" /></TableCell>
-                <TableCell align="right">{c._count?.invoices ?? 0}</TableCell>
-                <TableCell align="right" className="tabular-nums">{currency}{Number(c.totalPurchased || 0).toFixed(2)}</TableCell>
-                <TableCell align="right" className="tabular-nums">
-                  <Typography color={c.outstandingBalance > 0 ? 'error.main' : 'text.primary'} fontWeight={600} variant="body2">
-                    {currency}{Number(c.outstandingBalance || 0).toFixed(2)}
-                  </Typography>
-                </TableCell>
-                <TableCell align="right">
-                  <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                    <Tooltip title="Statement & History">
-                      <IconButton size="small" onClick={() => setStatementId(c.id)}>
-                        <FileText size={16} />
-                      </IconButton>
-                    </Tooltip>
-                    {!c.isWalkIn && (
-                      <>
-                        <Tooltip title="Edit">
-                          <IconButton
-                            size="small"
-                            onClick={() => {
-                              setEditingId(c.id);
-                              setForm({
-                                name: c.name,
-                                mobile: c.mobile,
-                                altMobile: c.altMobile || '',
-                                email: c.email || '',
-                                address: c.address || '',
-                                state: c.state || 'Karnataka',
-                                gstin: c.gstin || '',
-                                customerType: c.customerType,
-                                discountPercent: Number(c.discountPercent || 0),
-                                notes: c.notes || '',
-                              });
-                              setDialogOpen(true);
-                            }}
-                          >
-                            <Edit size={16} />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Archive / Delete">
-                          <IconButton size="small" color="error" onClick={() => archiveMutation.mutate(c.id)}>
-                            <Archive size={16} />
-                          </IconButton>
-                        </Tooltip>
-                      </>
-                    )}
-                  </Stack>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        <TablePagination
-          component="div"
-          count={pag.totalCount}
-          page={pag.page}
-          rowsPerPage={pag.rowsPerPage}
-          onPageChange={pag.onPageChange}
-          onRowsPerPageChange={pag.onRowsPerPageChange}
-        />
-      </GlassCard>
+      <DataTable
+        rows={visibleCustomers}
+        columns={columns}
+        getRowId={(c) => c.id}
+        loading={isLoading}
+        isError={isError}
+        onRetry={() => refetch()}
+        searchInputRef={searchRef}
+        searchValue={q}
+        onSearchChange={setQ}
+        searchPlaceholder="Search customer name, mobile, or email (Ctrl+F)..."
+        hasActiveFilter={Boolean(typeFilter)}
+        onResetFilters={() => setTypeFilter('')}
+        filters={
+          <TextField
+            select
+            size="small"
+            label="Type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            sx={{ minWidth: 140 }}
+          >
+            <MenuItem value="">All Types</MenuItem>
+            <MenuItem value="RETAIL">Retail</MenuItem>
+            <MenuItem value="WHOLESALE">Wholesale</MenuItem>
+            <MenuItem value="CORPORATE">Corporate</MenuItem>
+          </TextField>
+        }
+        onExportExcel={() => window.open(exportCustomersUrl('xlsx'), '_blank')}
+        onExportCsv={() => window.open(exportCustomersUrl('csv'), '_blank')}
+        onRowClick={(c) => setStatementId(c.id)}
+        emptyIllustration="customers"
+        emptyTitle="No customers added yet."
+        emptyDescription="Keep your customer information, GSTIN, and purchase history organized in one place."
+        emptyActionLabel="Add Customer"
+        onEmptyAction={() => {
+          setEditingId(null);
+          setForm({ ...emptyCustomer, state: settings?.state || 'Karnataka' });
+          setDialogOpen(true);
+        }}
+      />
 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{editingId ? 'Edit Customer' : 'Register Customer'}</DialogTitle>
         <DialogContent dividers>
           <Grid container spacing={2} mt={0.2}>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} fullWidth required />
+              <TextField
+                label="Name"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                onBlur={() => setForm((f) => ({ ...f, name: collapseWhitespace(f.name) }))}
+                fullWidth
+                required
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="Mobile" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} fullWidth required />
+              <TextField
+                label="Mobile"
+                value={form.mobile}
+                onChange={(e) => setForm({ ...form, mobile: formatPhoneInput(e.target.value) })}
+                error={Boolean(form.mobile && validatePhone(form.mobile, true))}
+                helperText={form.mobile ? validatePhone(form.mobile, true) || undefined : undefined}
+                fullWidth
+                required
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="Alt Mobile" value={form.altMobile} onChange={(e) => setForm({ ...form, altMobile: e.target.value })} fullWidth />
+              <TextField
+                label="Alt Mobile"
+                value={form.altMobile}
+                onChange={(e) => setForm({ ...form, altMobile: formatPhoneInput(e.target.value) })}
+                error={Boolean(form.altMobile && validatePhone(form.altMobile, false))}
+                helperText={form.altMobile ? validatePhone(form.altMobile, false) || undefined : undefined}
+                fullWidth
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} fullWidth />
+              <TextField
+                label="Email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value.trim() })}
+                error={Boolean(form.email && validateEmail(form.email, false))}
+                helperText={form.email ? validateEmail(form.email, false) || undefined : undefined}
+                fullWidth
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
               <TextField select label="Type" value={form.customerType} onChange={(e) => setForm({ ...form, customerType: e.target.value })} fullWidth>
@@ -263,13 +366,26 @@ export const CustomersPage: React.FC = () => {
               </TextField>
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
-              <NumberField label="Default Discount %" value={form.discountPercent} onValueChange={(v) => setForm({ ...form, discountPercent: v })} fullWidth />
+              <NumberField label="Default Discount %" value={form.discountPercent} onValueChange={(v) => setForm({ ...form, discountPercent: Math.min(100, Math.max(0, v)) })} fullWidth />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="GSTIN" value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })} fullWidth />
+              <TextField
+                label="GSTIN"
+                value={form.gstin}
+                onChange={(e) => setForm({ ...form, gstin: formatGstinInput(e.target.value) })}
+                error={Boolean(form.gstin && validateGstin(form.gstin, false))}
+                helperText={form.gstin ? validateGstin(form.gstin, false) || undefined : undefined}
+                fullWidth
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} fullWidth />
+              <TextField
+                label="Address"
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                onBlur={() => setForm((f) => ({ ...f, address: collapseWhitespace(f.address) }))}
+                fullWidth
+              />
             </Grid>
           </Grid>
         </DialogContent>
@@ -279,45 +395,47 @@ export const CustomersPage: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={Boolean(statementId)} onClose={() => setStatementId(null)} maxWidth="md" fullWidth>
-        <DialogTitle>Customer Statement — {customerDetail?.name}</DialogTitle>
-        <DialogContent dividers>
-          {customerDetail && (
-            <Stack spacing={2}>
-              <Stack direction="row" spacing={3}>
-                <Typography>Mobile: <strong>{customerDetail.mobile}</strong></Typography>
-                <Typography>Total Purchased: <strong>{currency}{Number(customerDetail.totalPurchased).toFixed(2)}</strong></Typography>
-                <Typography color="error.main">Outstanding: <strong>{currency}{Number(customerDetail.outstandingBalance).toFixed(2)}</strong></Typography>
-              </Stack>
-              <Typography variant="subtitle2">Invoice History</Typography>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Invoice #</TableCell>
-                    <TableCell>Date</TableCell>
-                    <TableCell align="right">Total</TableCell>
-                    <TableCell align="right">Paid</TableCell>
-                    <TableCell align="right">Due</TableCell>
-                    <TableCell>Status</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {(customerDetail.invoices || []).map((inv: any) => (
-                    <TableRow key={inv.id}>
-                      <TableCell>{inv.invoiceNumber}</TableCell>
-                      <TableCell>{new Date(inv.invoiceDate).toLocaleDateString()}</TableCell>
-                      <TableCell align="right">{currency}{Number(inv.grandTotal).toFixed(2)}</TableCell>
-                      <TableCell align="right">{currency}{Number(inv.paidAmount).toFixed(2)}</TableCell>
-                      <TableCell align="right">{currency}{Number(inv.balanceDue).toFixed(2)}</TableCell>
-                      <TableCell>{inv.paymentStatus}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+      <RecordDrawer
+        open={Boolean(statementId)}
+        onClose={() => setStatementId(null)}
+        title={customerDetail?.name || 'Customer Statement'}
+        subtitle={customerDetail ? `Mobile: ${customerDetail.mobile}${customerDetail.email ? ` • ${customerDetail.email}` : ''}` : undefined}
+        width={620}
+      >
+        {customerDetail && (
+          <Stack spacing={2}>
+            <Stack direction="row" spacing={3} flexWrap="wrap">
+              <Typography>Total Purchased: <strong>{currency}{Number(customerDetail.totalPurchased).toFixed(2)}</strong></Typography>
+              <Typography color="error.main">Outstanding: <strong>{currency}{Number(customerDetail.outstandingBalance).toFixed(2)}</strong></Typography>
             </Stack>
-          )}
-        </DialogContent>
-      </Dialog>
+            <Typography variant="subtitle2">Invoice History ({customerDetail.invoices?.length || 0})</Typography>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Invoice #</TableCell>
+                  <TableCell>Date</TableCell>
+                  <TableCell align="right">Total</TableCell>
+                  <TableCell align="right">Paid</TableCell>
+                  <TableCell align="right">Due</TableCell>
+                  <TableCell>Status</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {(customerDetail.invoices || []).map((inv: any) => (
+                  <TableRow key={inv.id}>
+                    <TableCell>{inv.invoiceNumber}</TableCell>
+                    <TableCell>{new Date(inv.invoiceDate).toLocaleDateString('en-IN')}</TableCell>
+                    <TableCell align="right" className="tabular-nums">{currency}{Number(inv.grandTotal).toFixed(2)}</TableCell>
+                    <TableCell align="right" className="tabular-nums">{currency}{Number(inv.paidAmount).toFixed(2)}</TableCell>
+                    <TableCell align="right" className="tabular-nums">{currency}{Number(inv.balanceDue).toFixed(2)}</TableCell>
+                    <TableCell><Chip size="small" label={inv.paymentStatus} /></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Stack>
+        )}
+      </RecordDrawer>
     </Stack>
   );
 };

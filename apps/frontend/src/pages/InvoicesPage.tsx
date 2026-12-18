@@ -8,6 +8,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Divider,
   IconButton,
   MenuItem,
   Stack,
@@ -15,23 +16,22 @@ import {
   TableBody,
   TableCell,
   TableHead,
-  TablePagination,
   TableRow,
   TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CreditCard, Download, Eye, FileSpreadsheet, Mail, RotateCcw } from 'lucide-react';
+import { Ban, CreditCard, Eye, Mail, RotateCcw } from 'lucide-react';
 import { hasPermission, PERMISSIONS } from '@mobileshop/shared';
 import { apiClient, getApiBaseUrl } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
-import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { InvoicePreviewDialog } from '../components/InvoicePreviewDialog';
 import { NumberField } from '../components/NumberField';
-import { TableSkeleton } from '../components/LoadingState';
-import { usePagination } from '../hooks/usePagination';
+import { PageHeader } from '../components/PageHeader';
+import { DataColumn, DataTable } from '../components/DataTable';
+import { RecordDrawer } from '../components/RecordDrawer';
 import { useShortcutListener } from '../utils/shortcuts';
 
 export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode = 'invoices' }) => {
@@ -43,32 +43,32 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
   const [q, setQ] = useState('');
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [paymentStatus, setPaymentStatus] = useState('');
-  const [previewInvoice, setPreviewInvoice] = useState<any | null>(null);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
+  const [drawerInvoice, setDrawerInvoice] = useState<any | null>(null);
+  const [previewInvoice, setPreviewInvoice] = useState<any | null>(null);
   const [payDialogInvoice, setPayDialogInvoice] = useState<any | null>(null);
   const [payForm, setPayForm] = useState({ amount: 0, paymentMethod: 'CASH', referenceNo: '' });
-
   const [cancelInvoiceObj, setCancelInvoiceObj] = useState<any | null>(null);
   const [cancelReason, setCancelReason] = useState('');
-
   const [returnInvoiceObj, setReturnInvoiceObj] = useState<any | null>(null);
   const [returnReason, setReturnReason] = useState('');
-
   const [emailInvoiceObj, setEmailInvoiceObj] = useState<any | null>(null);
   const [emailTo, setEmailTo] = useState('');
 
-  const { data: invoices = [], isLoading } = useQuery({
-    queryKey: ['invoices', branchId, q, paymentStatus, mode],
+  const { data: invoices = [], isLoading, isError, refetch } = useQuery({
+    queryKey: ['invoices', branchId, q, paymentStatus, startDate, endDate, mode],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (q) params.set('q', q);
       if (paymentStatus) params.set('paymentStatus', paymentStatus);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
       const res = await apiClient.get(`/invoices?${params.toString()}`);
       return res.data.data;
     },
   });
-
-  const pag = usePagination<any>(invoices);
 
   useShortcutListener(
     {
@@ -77,6 +77,7 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
         if (!previewInvoice && invoices[0]) setPreviewInvoice(invoices[0]);
       },
       escape: () => {
+        setDrawerInvoice(null);
         setPreviewInvoice(null);
         setPayDialogInvoice(null);
         setCancelInvoiceObj(null);
@@ -152,158 +153,274 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
   const exportSalesUrl = (fmt: 'xlsx' | 'csv') =>
     `${getApiBaseUrl()}/invoices/export?format=${fmt}&token=${encodeURIComponent(token || '')}`;
 
+  const columns: DataColumn<any>[] = [
+    {
+      id: 'invoiceNumber',
+      label: 'Invoice #',
+      sortable: true,
+      sortValue: (inv) => inv.invoiceNumber,
+      exportValue: (inv) => inv.invoiceNumber,
+      render: (inv) => <Typography variant="body2" fontWeight={700}>{inv.invoiceNumber}</Typography>,
+    },
+    {
+      id: 'date',
+      label: 'Date',
+      sortable: true,
+      sortValue: (inv) => new Date(inv.invoiceDate).getTime(),
+      exportValue: (inv) => new Date(inv.invoiceDate).toLocaleString('en-IN'),
+      render: (inv) => (
+        <Typography variant="body2" sx={{ whiteSpace: 'nowrap' }}>
+          {new Date(inv.invoiceDate).toLocaleDateString('en-IN')}
+        </Typography>
+      ),
+    },
+    {
+      id: 'type',
+      label: 'Type',
+      sortable: true,
+      sortValue: (inv) => inv.invoiceType,
+      exportValue: (inv) => inv.invoiceType,
+      render: (inv) => <Chip size="small" variant="outlined" label={inv.invoiceType} />,
+    },
+    {
+      id: 'customer',
+      label: 'Customer',
+      sortable: true,
+      sortValue: (inv) => inv.customer?.name || '',
+      exportValue: (inv) => `${inv.customer?.name || ''} ${inv.customer?.mobile || ''}`.trim(),
+      render: (inv) => (
+        <Box>
+          <Typography variant="body2" fontWeight={600}>{inv.customer?.name}</Typography>
+          {inv.customer?.mobile && inv.customer.mobile !== '0000000000' && (
+            <Typography variant="caption" color="text.secondary">{inv.customer.mobile}</Typography>
+          )}
+        </Box>
+      ),
+    },
+    {
+      id: 'grandTotal',
+      label: 'Grand Total',
+      align: 'right',
+      sortable: true,
+      sortValue: (inv) => Number(inv.grandTotal),
+      exportValue: (inv) => Number(inv.grandTotal),
+      render: (inv) => <Typography variant="body2" className="tabular-nums" fontWeight={600}>{currency}{Number(inv.grandTotal).toFixed(2)}</Typography>,
+    },
+    {
+      id: 'paidAmount',
+      label: 'Paid',
+      align: 'right',
+      sortable: true,
+      sortValue: (inv) => Number(inv.paidAmount),
+      exportValue: (inv) => Number(inv.paidAmount),
+      render: (inv) => <Typography variant="body2" className="tabular-nums">{currency}{Number(inv.paidAmount).toFixed(2)}</Typography>,
+    },
+    {
+      id: 'balanceDue',
+      label: 'Balance Due',
+      align: 'right',
+      sortable: true,
+      sortValue: (inv) => Number(inv.balanceDue),
+      exportValue: (inv) => Number(inv.balanceDue),
+      render: (inv) => (
+        <Typography variant="body2" className="tabular-nums" color={Number(inv.balanceDue) > 0 ? 'error.main' : 'text.primary'} fontWeight={600}>
+          {currency}{Number(inv.balanceDue).toFixed(2)}
+        </Typography>
+      ),
+    },
+    {
+      id: 'paymentStatus',
+      label: 'Status',
+      sortable: true,
+      sortValue: (inv) => inv.paymentStatus,
+      exportValue: (inv) => inv.paymentStatus,
+      render: (inv) => (
+        <Chip
+          size="small"
+          label={inv.paymentStatus}
+          color={
+            inv.paymentStatus === 'PAID'
+              ? 'success'
+              : inv.paymentStatus === 'PARTIAL'
+                ? 'warning'
+                : inv.paymentStatus === 'CANCELLED'
+                  ? 'default'
+                  : 'error'
+          }
+        />
+      ),
+    },
+    {
+      id: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (inv) => (
+        <Stack direction="row" spacing={0.25} justifyContent="flex-end" onClick={(e) => e.stopPropagation()}>
+          <Tooltip title="Preview & Print">
+            <IconButton size="small" onClick={() => setPreviewInvoice(inv)}><Eye size={16} /></IconButton>
+          </Tooltip>
+          <Tooltip title="Email Invoice PDF">
+            <IconButton size="small" color="primary" onClick={() => { setEmailInvoiceObj(inv); setEmailTo(inv.customer?.email || ''); }}>
+              <Mail size={16} />
+            </IconButton>
+          </Tooltip>
+          {Number(inv.balanceDue) > 0 && inv.status === 'FINALIZED' && (
+            <Tooltip title="Collect Payment">
+              <IconButton
+                size="small"
+                color="success"
+                onClick={() => {
+                  setPayDialogInvoice(inv);
+                  setPayForm({ amount: Number(inv.balanceDue), paymentMethod: 'CASH', referenceNo: '' });
+                }}
+              >
+                <CreditCard size={16} />
+              </IconButton>
+            </Tooltip>
+          )}
+          {canReturn && inv.status === 'FINALIZED' && inv.invoiceType === 'SALE' && (
+            <Tooltip title="Sales Return">
+              <IconButton size="small" color="warning" onClick={() => setReturnInvoiceObj(inv)}><RotateCcw size={16} /></IconButton>
+            </Tooltip>
+          )}
+          {canCancel && inv.status === 'FINALIZED' && (
+            <Tooltip title="Cancel Invoice">
+              <IconButton size="small" color="error" onClick={() => setCancelInvoiceObj(inv)}><Ban size={16} /></IconButton>
+            </Tooltip>
+          )}
+        </Stack>
+      ),
+    },
+  ];
+
   return (
     <Stack spacing={2.5}>
-      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} gap={2}>
-        <Box>
-          <Typography variant="h4">{mode === 'sales' ? 'Sales History' : 'Invoices & Billing'}</Typography>
-          <Typography variant="body2" color="text.secondary">
-            View & reprint bills, email PDF invoices, collect dues, and download sales spreadsheets
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1} flexWrap="wrap">
-          <TextField
-            size="small"
-            placeholder="Search invoice #, name, mobile..."
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-          <TextField
-            select
-            size="small"
-            label="Payment Status"
-            value={paymentStatus}
-            onChange={(e) => setPaymentStatus(e.target.value)}
-            sx={{ minWidth: 145 }}
-          >
-            <MenuItem value="">All</MenuItem>
-            <MenuItem value="PAID">Paid</MenuItem>
-            <MenuItem value="PARTIAL">Partial</MenuItem>
-            <MenuItem value="DUE">Due</MenuItem>
-            <MenuItem value="CANCELLED">Cancelled</MenuItem>
-          </TextField>
-          <Button variant="outlined" startIcon={<FileSpreadsheet size={16} />} href={exportSalesUrl('xlsx')} target="_blank">
-            Excel Sales
-          </Button>
-          <Button variant="outlined" startIcon={<Download size={16} />} href={exportSalesUrl('csv')} target="_blank">
-            CSV Sales
-          </Button>
-        </Stack>
-      </Stack>
+      <PageHeader
+        title={mode === 'sales' ? 'Sales History' : 'Invoices & Billing'}
+        subtitle="Inspect tax invoices, collect balance dues, process sales returns, email PDFs, and print bills"
+      />
 
-      <GlassCard sx={{ overflowX: 'auto' }}>
-        {isLoading ? (
-          <TableSkeleton rows={6} />
-        ) : (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Invoice #</TableCell>
-                <TableCell>Date</TableCell>
-                <TableCell>Type</TableCell>
-                <TableCell>Customer</TableCell>
-                <TableCell align="right">Grand Total</TableCell>
-                <TableCell align="right">Paid</TableCell>
-                <TableCell align="right">Balance Due</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell align="right">Actions</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {pag.pagedRows.map((inv: any) => (
-                <TableRow key={inv.id} hover>
-                  <TableCell sx={{ fontWeight: 600 }}>{inv.invoiceNumber}</TableCell>
-                  <TableCell>{new Date(inv.invoiceDate).toLocaleString()}</TableCell>
-                  <TableCell><Chip size="small" variant="outlined" label={inv.invoiceType} /></TableCell>
-                  <TableCell>
-                    <Typography variant="body2" fontWeight={600}>{inv.customer?.name}</Typography>
-                    {inv.customer?.mobile && inv.customer.mobile !== '0000000000' && (
-                      <Typography variant="caption" color="text.secondary">{inv.customer.mobile}</Typography>
-                    )}
-                  </TableCell>
-                  <TableCell align="right" className="tabular-nums">{currency}{Number(inv.grandTotal).toFixed(2)}</TableCell>
-                  <TableCell align="right" className="tabular-nums">{currency}{Number(inv.paidAmount).toFixed(2)}</TableCell>
-                  <TableCell align="right" className="tabular-nums">{currency}{Number(inv.balanceDue).toFixed(2)}</TableCell>
-                  <TableCell>
-                    <Chip
-                      size="small"
-                      label={inv.paymentStatus}
-                      color={
-                        inv.paymentStatus === 'PAID'
-                          ? 'success'
-                          : inv.paymentStatus === 'PARTIAL'
-                            ? 'warning'
-                            : inv.paymentStatus === 'CANCELLED'
-                              ? 'default'
-                              : 'error'
-                      }
-                    />
-                  </TableCell>
-                  <TableCell align="right">
-                    <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                      <Tooltip title="Preview & Print">
-                        <IconButton size="small" onClick={() => setPreviewInvoice(inv)}>
-                          <Eye size={16} />
-                        </IconButton>
-                      </Tooltip>
-                      <Tooltip title="Email Invoice PDF">
-                        <IconButton
-                          size="small"
-                          color="primary"
-                          onClick={() => {
-                            setEmailInvoiceObj(inv);
-                            setEmailTo(inv.customer?.email || '');
-                          }}
-                        >
-                          <Mail size={16} />
-                        </IconButton>
-                      </Tooltip>
-                      {Number(inv.balanceDue) > 0 && inv.status === 'FINALIZED' && (
-                        <Tooltip title="Collect Payment">
-                          <IconButton
-                            size="small"
-                            color="success"
-                            onClick={() => {
-                              setPayDialogInvoice(inv);
-                              setPayForm({ amount: Number(inv.balanceDue), paymentMethod: 'CASH', referenceNo: '' });
-                            }}
-                          >
-                            <CreditCard size={16} />
-                          </IconButton>
-                        </Tooltip>
-                      )}
-                      {canReturn && inv.status === 'FINALIZED' && inv.invoiceType !== 'RETURN' && (
-                        <Tooltip title="Process Return">
-                          <IconButton size="small" color="warning" onClick={() => setReturnInvoiceObj(inv)}>
-                            <RotateCcw size={16} />
-                          </IconButton>
-                        </Tooltip>
-                      )}
-                      {canCancel && inv.status === 'FINALIZED' && (
-                        <Tooltip title="Cancel Invoice">
-                          <IconButton size="small" color="error" onClick={() => setCancelInvoiceObj(inv)}>
-                            <Ban size={16} />
-                          </IconButton>
-                        </Tooltip>
-                      )}
-                    </Stack>
-                  </TableCell>
+      <DataTable
+        rows={invoices}
+        columns={columns}
+        getRowId={(inv) => inv.id}
+        loading={isLoading}
+        isError={isError}
+        onRetry={() => refetch()}
+        searchInputRef={searchRef}
+        searchValue={q}
+        onSearchChange={setQ}
+        searchPlaceholder="Search invoice # or customer (Ctrl+F)..."
+        hasActiveFilter={Boolean(paymentStatus || startDate || endDate)}
+        onResetFilters={() => { setPaymentStatus(''); setStartDate(''); setEndDate(''); }}
+        filters={
+          <>
+            <TextField
+              select
+              size="small"
+              label="Status"
+              value={paymentStatus}
+              onChange={(e) => setPaymentStatus(e.target.value)}
+              sx={{ minWidth: 135 }}
+            >
+              <MenuItem value="">All</MenuItem>
+              <MenuItem value="PAID">Paid</MenuItem>
+              <MenuItem value="PARTIAL">Partial</MenuItem>
+              <MenuItem value="DUE">Due</MenuItem>
+              <MenuItem value="CANCELLED">Cancelled</MenuItem>
+            </TextField>
+            <TextField
+              type="date"
+              size="small"
+              label="From"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+            />
+            <TextField
+              type="date"
+              size="small"
+              label="To"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+            />
+          </>
+        }
+        onExportExcel={() => window.open(exportSalesUrl('xlsx'), '_blank')}
+        onExportCsv={() => window.open(exportSalesUrl('csv'), '_blank')}
+        onRowClick={(inv) => setDrawerInvoice(inv)}
+        emptyIllustration="invoice"
+        emptyTitle="No invoices found."
+        emptyDescription="Your completed sales and service invoices will appear here."
+      />
+
+      {/* Slide-over Invoice Detail Drawer */}
+      <RecordDrawer
+        open={Boolean(drawerInvoice)}
+        onClose={() => setDrawerInvoice(null)}
+        title={drawerInvoice ? `Invoice ${drawerInvoice.invoiceNumber}` : ''}
+        subtitle={drawerInvoice ? `${drawerInvoice.customer?.name} • ${new Date(drawerInvoice.invoiceDate).toLocaleString('en-IN')}` : undefined}
+        actions={
+          drawerInvoice && (
+            <>
+              <Button size="small" variant="outlined" startIcon={<Eye size={15} />} onClick={() => { setPreviewInvoice(drawerInvoice); setDrawerInvoice(null); }}>
+                Print / Preview PDF
+              </Button>
+              {Number(drawerInvoice.balanceDue) > 0 && drawerInvoice.status === 'FINALIZED' && (
+                <Button
+                  size="small"
+                  variant="contained"
+                  onClick={() => {
+                    setPayDialogInvoice(drawerInvoice);
+                    setPayForm({ amount: Number(drawerInvoice.balanceDue), paymentMethod: 'CASH', referenceNo: '' });
+                    setDrawerInvoice(null);
+                  }}
+                >
+                  Collect {currency}{Number(drawerInvoice.balanceDue).toFixed(2)}
+                </Button>
+              )}
+            </>
+          )
+        }
+      >
+        {drawerInvoice && (
+          <Stack spacing={2}>
+            <Stack direction="row" justifyContent="space-between">
+              <Typography variant="body2">Grand Total</Typography>
+              <Typography variant="subtitle1" fontWeight={700} className="tabular-nums">{currency}{Number(drawerInvoice.grandTotal).toFixed(2)}</Typography>
+            </Stack>
+            <Stack direction="row" justifyContent="space-between">
+              <Typography variant="body2">Paid Amount</Typography>
+              <Typography variant="body2" color="success.main" className="tabular-nums">{currency}{Number(drawerInvoice.paidAmount).toFixed(2)}</Typography>
+            </Stack>
+            <Stack direction="row" justifyContent="space-between">
+              <Typography variant="body2">Balance Due</Typography>
+              <Typography variant="body2" color="error.main" fontWeight={700} className="tabular-nums">{currency}{Number(drawerInvoice.balanceDue).toFixed(2)}</Typography>
+            </Stack>
+            <Divider />
+            <Typography variant="subtitle2">Billed Items</Typography>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Item</TableCell>
+                  <TableCell align="right">Qty</TableCell>
+                  <TableCell align="right">Total</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {(drawerInvoice.items || []).map((item: any) => (
+                  <TableRow key={item.id}>
+                    <TableCell>{item.itemName}</TableCell>
+                    <TableCell align="right">{item.quantity}</TableCell>
+                    <TableCell align="right" className="tabular-nums">{currency}{Number(item.lineTotal).toFixed(2)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Stack>
         )}
-        {!isLoading && (
-          <TablePagination
-            component="div"
-            count={pag.totalCount}
-            page={pag.page}
-            rowsPerPage={pag.rowsPerPage}
-            onPageChange={pag.onPageChange}
-            onRowsPerPageChange={pag.onRowsPerPageChange}
-          />
-        )}
-      </GlassCard>
+      </RecordDrawer>
 
       {/* Collect Payment Dialog */}
       <Dialog open={Boolean(payDialogInvoice)} onClose={() => setPayDialogInvoice(null)} maxWidth="xs" fullWidth>
@@ -313,30 +430,14 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
             <Typography variant="body2">
               Remaining Balance: <strong>{currency}{Number(payDialogInvoice?.balanceDue || 0).toFixed(2)}</strong>
             </Typography>
-            <NumberField
-              label="Amount"
-              value={payForm.amount}
-              onValueChange={(v) => setPayForm({ ...payForm, amount: v })}
-              fullWidth
-            />
-            <TextField
-              select
-              label="Payment Method"
-              value={payForm.paymentMethod}
-              onChange={(e) => setPayForm({ ...payForm, paymentMethod: e.target.value })}
-              fullWidth
-            >
+            <NumberField label="Amount" value={payForm.amount} onValueChange={(v) => setPayForm({ ...payForm, amount: v })} fullWidth />
+            <TextField select label="Payment Method" value={payForm.paymentMethod} onChange={(e) => setPayForm({ ...payForm, paymentMethod: e.target.value })} fullWidth>
               <MenuItem value="CASH">Cash</MenuItem>
               <MenuItem value="UPI">UPI</MenuItem>
               <MenuItem value="CARD">Card</MenuItem>
               <MenuItem value="BANK_TRANSFER">Bank Transfer</MenuItem>
             </TextField>
-            <TextField
-              label="Reference No"
-              value={payForm.referenceNo}
-              onChange={(e) => setPayForm({ ...payForm, referenceNo: e.target.value })}
-              fullWidth
-            />
+            <TextField label="Reference No" value={payForm.referenceNo} onChange={(e) => setPayForm({ ...payForm, referenceNo: e.target.value })} fullWidth />
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -404,7 +505,7 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
             disabled={cancelReason.trim().length < 3 || cancelMutation.isPending}
             onClick={() => cancelMutation.mutate()}
           >
-            Confirm Cancel & Restore Stock
+            Confirm Cancel &amp; Restore Stock
           </Button>
         </DialogActions>
       </Dialog>
@@ -414,7 +515,7 @@ export const InvoicesPage: React.FC<{ mode?: 'sales' | 'invoices' }> = ({ mode =
         <DialogTitle>Sales Return — {returnInvoiceObj?.invoiceNumber}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" mb={1.5}>
-            Issues a full credit note and returns all billed items & IMEIs back to stock.
+            Issues a credit note and returns all billed items &amp; IMEIs back to stock.
           </Typography>
           <TextField
             label="Return Reason"

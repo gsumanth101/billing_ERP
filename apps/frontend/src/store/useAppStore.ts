@@ -54,6 +54,38 @@ export interface NotificationItem {
   read: boolean;
 }
 
+export interface DashboardWidgetPrefs {
+  showKpis: boolean;
+  showCharts: boolean;
+  showStockMovement: boolean;
+  showOperations: boolean;
+  showInsights: boolean;
+}
+
+export interface UserPreferences {
+  sidebarStyle: 'frosted' | 'solid';
+  tableDensity: 'comfortable' | 'compact';
+  defaultDateRange: 'today' | 'week' | 'month' | 'year';
+  dateFormat: 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';
+  language: 'en';
+  dashboardWidgets: DashboardWidgetPrefs;
+}
+
+const DEFAULT_PREFS: UserPreferences = {
+  sidebarStyle: 'frosted',
+  tableDensity: 'comfortable',
+  defaultDateRange: 'month',
+  dateFormat: 'DD/MM/YYYY',
+  language: 'en',
+  dashboardWidgets: {
+    showKpis: true,
+    showCharts: true,
+    showStockMovement: true,
+    showOperations: true,
+    showInsights: true,
+  },
+};
+
 interface AppState {
   token: string | null;
   user: AuthUser | null;
@@ -62,6 +94,10 @@ interface AppState {
   sidebarCollapsed: boolean;
   settings: ShopSettingsState | null;
   notifications: NotificationItem[];
+  preferences: UserPreferences;
+  favoriteProductIds: string[];
+  recentSearchHistory: string[];
+  onboardingDismissed: boolean;
   setAuth: (token: string, user: AuthUser) => void;
   logout: () => void;
   setBranchId: (branchId: string) => void;
@@ -71,6 +107,10 @@ interface AppState {
   setSettings: (settings: ShopSettingsState) => void;
   setNotifications: (items: NotificationItem[]) => void;
   markAllNotificationsRead: () => void;
+  updatePreferences: (patch: Partial<UserPreferences>) => void;
+  toggleFavoriteProduct: (productId: string) => void;
+  addSearchHistory: (query: string) => void;
+  setOnboardingDismissed: (val: boolean) => void;
 }
 
 const safeStorage = {
@@ -119,6 +159,37 @@ export const useAppStore = create<AppState>((set) => ({
   sidebarCollapsed: false,
   settings: null,
   notifications: [],
+  preferences: (() => {
+    try {
+      const raw = safeStorage.getItem('mobileshop_prefs');
+      if (!raw) return DEFAULT_PREFS;
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_PREFS,
+        ...parsed,
+        dashboardWidgets: { ...DEFAULT_PREFS.dashboardWidgets, ...(parsed.dashboardWidgets || {}) },
+      };
+    } catch {
+      return DEFAULT_PREFS;
+    }
+  })(),
+  favoriteProductIds: (() => {
+    try {
+      const raw = safeStorage.getItem('mobileshop_favs');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  })(),
+  recentSearchHistory: (() => {
+    try {
+      const raw = safeStorage.getItem('mobileshop_searches');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  })(),
+  onboardingDismissed: safeStorage.getItem('mobileshop_onboarding_done') === 'true',
 
   setAuth: (token, user) => {
     safeStorage.setItem('mobileshop_token', token);
@@ -157,4 +228,41 @@ export const useAppStore = create<AppState>((set) => ({
     set((s) => ({
       notifications: s.notifications.map((n) => ({ ...n, read: true })),
     })),
+
+  updatePreferences: (patch) =>
+    set((s) => {
+      const next: UserPreferences = {
+        ...s.preferences,
+        ...patch,
+        dashboardWidgets: {
+          ...s.preferences.dashboardWidgets,
+          ...(patch.dashboardWidgets || {}),
+        },
+      };
+      safeStorage.setItem('mobileshop_prefs', JSON.stringify(next));
+      return { preferences: next };
+    }),
+
+  toggleFavoriteProduct: (productId) =>
+    set((s) => {
+      const next = s.favoriteProductIds.includes(productId)
+        ? s.favoriteProductIds.filter((id) => id !== productId)
+        : [productId, ...s.favoriteProductIds].slice(0, 24);
+      safeStorage.setItem('mobileshop_favs', JSON.stringify(next));
+      return { favoriteProductIds: next };
+    }),
+
+  addSearchHistory: (query) =>
+    set((s) => {
+      const clean = query.trim();
+      if (clean.length < 2) return s;
+      const next = [clean, ...s.recentSearchHistory.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
+      safeStorage.setItem('mobileshop_searches', JSON.stringify(next));
+      return { recentSearchHistory: next };
+    }),
+
+  setOnboardingDismissed: (val) => {
+    safeStorage.setItem('mobileshop_onboarding_done', val ? 'true' : 'false');
+    set({ onboardingDismissed: val });
+  },
 }));

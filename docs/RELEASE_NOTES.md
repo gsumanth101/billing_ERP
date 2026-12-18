@@ -1,5 +1,41 @@
 # MobileShop ERP — Release Notes
 
+## v2.0.0 — Complete Product Redesign, Unified Design System, unDraw Illustrations & Business Intelligence
+
+### Major Highlights
+- **Unified v2.0.0 Design System & Navigation Shell**:
+  - Redesigned every application module with consistent `PageHeader`, `StatCard` (with period growth badges), `RecordDrawer` slide-over inspection, `GlassCard`, `EmptyState`, and `DataTable`.
+  - Grouped collapsible sidebar navigation across **6 logical business sections** (**Overview**, **Sales & Billing**, **Catalog & Stock**, **Parties & Servicing**, **Finance & Analytics**, **Administration**) with dedicated views for **IMEI / Serialized Devices** and **Cashbook**.
+  - Added universal **`Ctrl+K` Command Palette** searching Products, IMEIs, Customers, Suppliers, Invoices, Purchases, Repair Jobs, and Payment Transactions, plus Recent Search history and 7 one-click Quick Actions.
+- **Bundled Official unDraw SVG Illustrations**:
+  - Integrated **18 locally bundled, crisp unDraw SVG illustrations** (`dashboard`, `pos`, `products`, `inventory`, `customers`, `suppliers`, `purchases`, `servicing`, `payments`, `accounts`, `reports`, `employees`, `settings`, `backup`, `welcome`, `empty`, `error`, `invoice`) that work **100% offline** in both light and dark themes and respect `prefers-reduced-motion`.
+  - Semantic empty states distinguish between no created records, no search results, empty date ranges, and connection errors.
+- **Next-Gen Dashboard & Onboarding**:
+  - Added personalized welcome banner, interactive **4-step Getting Started onboarding checklist** (dismissible and restorable), customizable dashboard widget toggles, `inventoryValue` & period-over-period growth KPIs, Recent Purchases, Outstanding Customers, and Stock Movement visualizations.
+- **New POS Capabilities (`GET /api/v1/pos/highlights`) & Camera + Hardware Barcode Scanning**:
+  - Added **Offline Camera Barcode & QR Scanner** (`CameraBarcodeDialog`, powered locally by `@zxing/browser` with Electron `media` permission handling) supporting both Single Scan and Continuous Multi-Scan via webcam or USB camera in **Billing / POS** and **Products**.
+  - Added **Hardware Barcode Device Auto-Capture (`Barcode Device: Ready`)** alongside manual scanner input: rapid USB/Bluetooth HID barcode reader keystrokes automatically add items or append to the Multi-Scan queue even when the cursor isn't focused in the barcode box.
+  - Added **All / Favorites ★ / Recently Sold / Top Sellers** quick filter tabs, favorite star toggles on product cards, multi-barcode queue (`Scan Batch` / `Paste Barcodes`), and crisp zero-overlap card/checkout ergonomics.
+- **Visual Mobile Servicing Progress Tracker (`RepairsPage`)**:
+  - Added a 9-step visual `Stepper` and chronological `statusHistory` timeline inside the slide-over inspection drawer alongside spare parts consumption and final GST service billing.
+- **Advanced Tables & Personalization Preferences**:
+  - Upgraded tables across all modules with client-side/live search, sorting, column visibility toggles, bulk selection checkboxes, sticky headers, CSV/Excel export, and **Comfortable / Compact** density switching.
+  - Added **Settings → Personalization & Preferences** (sidebar appearance frosted/solid, table density, default dashboard range, date format, widget toggles, and onboarding reset).
+- **v2.0 Analytics Reports**:
+  - Added 4 new business reports: **Stock Aging Analysis** (`stock-aging`), **Service & Repair Profitability** (`service-profitability`), **Customer Purchase Insights** (`customer-insights`), and **Supplier Payment Tracking** (`supplier-payments`).
+- **Text Formatting, Input Validation, Staff Sign Up, Lost Username & Local PostgreSQL Access**:
+  - Standardized input formatting (auto-uppercase GSTIN/SKU/IMEI, lowercase usernames, digit-only HSN, whitespace normalization on blur, phone formatting) and inline field-level error hints across Setup, Login, Customers, Suppliers, Products, Users, and Settings, backed by human-friendly Zod validation messages.
+  - Added **Create Account (Sign Up)** tab on the Sign In screen (`POST /api/v1/auth/signup`) allowing Cashier/Technician self-registration with instant offline Recovery Key issuance while keeping Admin privileges locked behind existing Admin setup.
+  - Added **Forgot Username or Password (`LoginPage → Forgot username or password?`)**:
+    - **Lost Username Recovery**: Look up forgotten `@username` logins using your **Recovery Key**, **Registered Phone/Email**, or **Local PC Emergency File (`RECOVERY-CODE.txt`)**, or reset directly without typing the username.
+    - **Staff / Cashiers / Technicians**: Admins can reset any employee password directly via **Employees & Users → Reset Password**.
+    - **Signed-in Users**: Update passwords or generate an offline Recovery Key anytime via **Topbar Profile → Change Password & Recovery**.
+  - Added **Open Local PostgreSQL Database** card in **Settings → Database** and **Backup & Restore**, letting Admins reveal/copy the Host/Port/Database/User/Password/Connection URI or launch an authenticated **`psql` Shell** in one click.
+- **Safe Upgrade From v1.x**:
+  - Additive schema migration (`20261218032500_add_user_recovery_key`) preserves all existing PostgreSQL invoices, products, IMEIs, repairs, customers, suppliers, and settings during in-place `.exe` upgrades.
+
+---
+
 ## v1.2.0 — Dynamic Multi-Barcode POS, Accounts, Keyboard Navigation & Startup Resilience
 
 ### What's New

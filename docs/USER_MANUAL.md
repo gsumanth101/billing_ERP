@@ -1,29 +1,47 @@
-# MobileShop ERP v1.2.0 — Shop Owner User Manual
+# MobileShop ERP v2.0.0 — Shop Owner User Manual
 
-Welcome to **MobileShop ERP**, an offline-first Windows desktop application built for mobile phone shops, electronics retailers, and mobile repair & servicing centers.
+Welcome to **MobileShop ERP v2.0.0**, an offline-first Windows desktop application built for mobile phone shops, electronics retailers, and mobile repair & servicing centers.
 
 ---
 
-## 1. First Launch & Store Setup
+## 1. First Launch, Input Formatting & Store Setup
 
 1. Launch **MobileShop ERP** from your Desktop or Start Menu shortcut.
 2. Wait a few seconds while the built-in local database starts automatically.
 3. On your first run, complete the 3-step setup wizard:
-   - **Step 1 — Store Details**: Shop name, address, state, phone number, optional email, and GSTIN.
-   - **Step 2 — Tax & Billing Preferences**: Enable or disable GST, choose CGST+SGST (Intra-State) or IGST (Inter-State), and pick default printer paper size (`58mm`, `80mm`, or `A4`).
-   - **Step 3 — Owner Account**: Create your administrator username and password.
+   - **Step 1 — Store Details**: Shop name, formatted contact phone (`7–15` digits), email address, and store address.
+   - **Step 2 — Tax & Billing Preferences**: Home state, 15-character GSTIN (auto-uppercased & validated), GST Inclusive/Exclusive pricing mode, and default printer paper size (`58mm`, `80mm`, or `A4`).
+   - **Step 3 — Owner Account & Recovery Key**: Create your administrator username (`3–32` lowercase letters/digits/`._-`), password (`6+` characters), and write down your **Account Recovery Key** (e.g. `MS-XXXX-XXXX`) for offline password recovery.
 
 > **Tip**: All shop data is stored locally on your PC. Upgrading to a newer installer (`MobileShop-ERP-Setup.exe`) preserves all your invoices, stock, customers, and settings.
 
 ---
 
+## 2. Sign Up, Lost Username & What If You Forget Your Password?
+
+MobileShop ERP works 100% offline, so both account signup and full credential recovery work directly on your shop PC:
+
+1. **Create a Staff Account (Sign Up)**:
+   - On the **Sign In** screen, switch to **Create Account (Sign Up)** to register a **Cashier (POS & Billing)** or **Technician (Servicing)** login.
+   - An offline **Recovery Key** (`MS-XXXX-XXXX`) is generated for your new account — write it down safely. (Admin & Manager roles remain controlled by the Store Owner in **Employees & Users**.)
+2. **If You Forgot Your Username Itself**:
+   - On the **Sign In** screen, click **Forgot username or password?**.
+   - Enter your **Recovery Key**, **Registered Mobile / Email**, or click **Create Local Code File** and click **Find My Username** to display clickable `@username` badges for your active store logins.
+   - Cashiers and technicians can also ask their Shop Owner to check **Employees & Users** for their `@username`.
+3. **Resetting a Forgotten Password**:
+   - **Staff / Cashiers / Technicians**: Ask your Store Owner / Administrator to click **Employees & Users → Reset Password** next to your name.
+   - **Store Owner / Admin (Offline Recovery)**: Click **Forgot username or password?**, paste your saved **Recovery Key** (leave username blank if forgotten) or use **Create Local Code File** (`%APPDATA%\mobileshop-erp\RECOVERY-CODE.txt`), and set your new password.
+4. **Updating Password While Signed In**:
+   - Click your **Profile Avatar** in the top-right bar → **Change Password & Recovery** to update your password or generate a fresh Recovery Key anytime.
+
+---
+
 ## 2. Workspace Navigation & Shortcuts
 
-- **Collapsible Sidebar**: Switch between `Dashboard`, `Billing / POS`, `Sales`, `Invoices`, `Purchases`, `Products`, `Inventory`, `Categories`, `Customers`, `Suppliers`, `Mobile Servicing`, `Expenses`, `Payments`, `Accounts`, `Reports`, `Employees`, `Settings`, and `Backup & Restore`.
-- **Breadcrumb & Recent Screens Bar**: Shows your current screen and lets you jump back to recently visited screens in one click.
-- **Global Search (`Ctrl+K`)**: Search by product name, SKU, barcode, IMEI, customer mobile, invoice number, or repair job ID from anywhere.
-- **Quick Action Menu**: Create a New Sale (`F2`), Purchase (`F6`), Repair Job (`F7`), Payment (`F8`), Product, or Customer from the top navigation bar.
-- **Help (`F1`)**: View all 21 keyboard shortcuts anytime.
+- **Grouped Collapsible Sidebar**: Organized into **Overview**, **Sales & Billing**, **Catalog & Stock** (including direct **IMEI / Serialized Devices**), **Parties & Servicing**, **Finance & Analytics** (including direct **Cashbook**), and **Administration**.
+- **Universal Command Palette (`Ctrl+K`)**: Search Products, IMEIs, Customers, Suppliers, Invoices, Purchases, Repair Jobs, and Payments from anywhere, plus view recent searches and 7 Quick Actions.
+- **Getting Started Checklist & Custom Widgets**: New shops see a 4-step interactive onboarding guide on the Dashboard, plus customizable dashboard widget toggles.
+- **Help (`F1`)**: View all keyboard shortcuts anytime.
 
 ---
 
@@ -37,7 +55,10 @@ Welcome to **MobileShop ERP**, an offline-first Windows desktop application buil
 
 ## 4. Fast Billing / Point of Sale (`F2`)
 
-1. **Scan or Search**: Focus the barcode/IMEI scanner or press `F3` to search products by name or SKU.
+1. **USB / Bluetooth Barcode Scanner Device & Camera Reader**:
+   - **Hardware Barcode Device (`Barcode Device: Ready`)**: Plug in any USB or Bluetooth barcode reader — scans add directly to the bill (or Multi-Scan queue) whether the barcode input is focused or you are browsing the catalog.
+   - **Camera Barcode & QR Scanner (`Camera Scan`)**: Click the camera button on POS (or in the Product Barcode field) to scan 1D barcodes or 2D QR codes using your laptop webcam or USB camera — works 100% offline in both Single Scan and Continuous Multi-Scan modes.
+   - Or search manually by pressing `F3`.
 2. **IMEI Tracking Control**: Toggle **IMEI Billing: ON / OFF** directly on the POS header (or in Settings). When ON, clicking a serialized phone prompts you to choose an in-stock IMEI; already-sold IMEIs cannot be resold.
 3. **Inline Customer Entry (`F4`)**: Type a customer's mobile number or name right on the bill. Matching customers appear as clickable chips; new numbers auto-register cleanly when finalizing the invoice.
 4. **Discounts & GST**: Apply item discounts or an invoice-level discount, switch between GST and Non-GST bills, and choose Tax-Inclusive or Tax-Exclusive pricing.
@@ -75,12 +96,13 @@ Welcome to **MobileShop ERP**, an offline-first Windows desktop application buil
 ## 8. Accounts, Reports & Exports
 
 - **Accounts**: Review **Profit & Loss**, **GST Output vs Input Net Liability**, **Accounts Receivable** (customer dues), **Accounts Payable** (supplier dues), and a chronological **Cashbook Ledger** with running balances.
-- **Reports**: Run Daily/Weekly/Monthly/Yearly Sales, Product-wise, Category-wise, Profit & Margin, Stock Valuation, Low-Stock, GST, Expense, and Technician Performance reports, and export to **Excel**, **CSV**, or **PDF**.
+- **Reports**: Run Daily/Weekly/Monthly/Yearly Sales, Product-wise, Category-wise, Profit & Margin, **Stock Aging Analysis**, **Service Profitability**, **Customer Purchase Insights**, **Supplier Payment Tracking**, Stock Valuation, Low-Stock, GST, Expense, and Technician Performance reports, and export to **Excel**, **CSV**, or **PDF**.
 
 ---
 
-## 9. Settings, Invoice Designer & Backup / Restore
+## 9. Settings, Personalization, Invoice Designer & Backup / Restore
 
+- **Personalization & Preferences (`Settings → Personalization & Preferences`)**: Choose **Light / Dark Theme**, **Frosted Glass / Solid** sidebar style, **Comfortable / Compact** table density, Default Dashboard range, Date Format, Dashboard widget toggles, or restore the Dashboard Onboarding Checklist.
 - **Invoice Designer (`Settings → Invoice Designer`)**: Customize accent color, header style, logo visibility, GSTIN visibility, notes, and footer with a live side-by-side preview.
 - **Email Invoices (`Settings → Email Setup`)**: Configure SMTP credentials and customize the email subject/body templates using placeholders (`{{invoiceNumber}}`, `{{customerName}}`, `{{grandTotal}}`, etc.), plus send test emails.
-- **Backup & Restore**: Open **Backup & Restore** from the sidebar to check local database health, create one-click backups, browse for a `.sql`/`.backup` file, or restore a previous backup snapshot.
+- **Backup & Restore & Opening Local PostgreSQL**: Open **Backup & Restore** (or **Settings → Database, Backup & Restore**) to check local database health, create backups, or restore from a file. To open and inspect the local PostgreSQL database directly in **psql**, **pgAdmin 4**, or **DBeaver**, click **Show DB Credentials** (reveals Host `127.0.0.1`, Port, Database `mobileshop_erp`, Username `mobileshop`, DPAPI-protected password, and Connection URI) or click **Open psql Shell** to launch an authenticated PostgreSQL command prompt immediately.

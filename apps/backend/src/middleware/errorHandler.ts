@@ -16,6 +16,35 @@ export class AppError extends Error {
   }
 }
 
+const FIELD_LABELS: Record<string, string> = {
+  shopName: 'Shop Name',
+  adminFullName: 'Admin Full Name',
+  adminUsername: 'Admin Username',
+  adminPassword: 'Password',
+  currentPassword: 'Current Password',
+  newPassword: 'New Password',
+  recoveryCode: 'Recovery Code',
+  fullName: 'Full Name',
+  username: 'Username',
+  mobile: 'Mobile Number',
+  altMobile: 'Alternate Mobile',
+  phone: 'Phone Number',
+  email: 'Email Address',
+  gstin: 'GSTIN',
+  hsnCode: 'HSN Code',
+  purchasePrice: 'Purchase Price',
+  sellingPrice: 'Selling Price',
+  minSellingPrice: 'Min Selling Price',
+  discountPercent: 'Discount %',
+  sku: 'SKU',
+};
+
+function formatZodIssue(issue: ZodError['errors'][number]): string {
+  const rawField = issue.path[issue.path.length - 1];
+  const label = rawField ? FIELD_LABELS[String(rawField)] || String(rawField) : '';
+  return label ? `${label}: ${issue.message}` : issue.message;
+}
+
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
   if (err instanceof AppError) {
     res.status(err.statusCode).json({
@@ -34,7 +63,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
       success: false,
       error: {
         code: 'VALIDATION_ERROR',
-        message: err.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join('; '),
+        message: err.errors.map(formatZodIssue).join(' '),
         details: err.errors,
       },
     });

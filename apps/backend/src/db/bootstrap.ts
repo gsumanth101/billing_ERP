@@ -137,6 +137,7 @@ export async function initializeShopSetup(input: {
   adminFullName: string;
   adminUsername: string;
   adminPassword: string;
+  recoveryKey?: string;
 }) {
   const { branchId } = await ensureBaseSystemRecords();
   const adminRole = await prisma.role.findUniqueOrThrow({ where: { name: 'ADMIN' } });
@@ -147,12 +148,15 @@ export async function initializeShopSetup(input: {
   }
 
   const passwordHash = await bcrypt.hash(input.adminPassword, 10);
+  const rawRecoveryKey = (input.recoveryKey || '').trim() || `MS-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const recoveryKeyHash = await bcrypt.hash(rawRecoveryKey.toUpperCase(), 10);
 
   const adminUser = await prisma.user.create({
     data: {
       username: input.adminUsername.trim().toLowerCase(),
       fullName: input.adminFullName.trim(),
       passwordHash,
+      recoveryKeyHash,
       roleId: adminRole.id,
       branchId,
       isActive: true,
@@ -188,5 +192,5 @@ export async function initializeShopSetup(input: {
     },
   });
 
-  return { adminUser, settings };
+  return { adminUser, settings, recoveryKey: rawRecoveryKey };
 }

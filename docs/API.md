@@ -11,11 +11,15 @@ Optional Multi-Branch Header: `x-branch-id: <BRANCH_UUID>`
 
 ## 1. Setup & Authentication
 - `GET /setup/status` — Check whether first-run setup & admin creation is needed.
-- `POST /setup/initialize` — Initialize shop profile, GST defaults, and first `ADMIN` user.
+- `POST /setup/initialize` — Initialize shop profile, GST defaults, first `ADMIN` user, and store Recovery Key.
 - `POST /auth/login` — Authenticate username/password; returns JWT token, user profile, branch, and RBAC permissions.
+- `POST /auth/signup` — Create a self-registered staff account (`CASHIER` or `TECHNICIAN`) and return its offline Recovery Key.
 - `GET /auth/me` — Return currently authenticated user context.
 - `POST /auth/change-password` — Update current user's password.
-- `GET /search/global?q=<query>` — Search across products, IMEIs, customers, invoices, and repair jobs.
+- `POST /auth/recovery-key` — Set or regenerate the current user's offline Recovery Key.
+- `POST /auth/forgot-password/find-account` — Recover lost `@username` via Recovery Key, active `RECOVERY-CODE.txt`, or registered mobile/email.
+- `POST /auth/forgot-password/reset` — Reset password offline using a saved Recovery Key or `RECOVERY-CODE.txt` (works even if `@username` is omitted).
+- `GET /search/global?q=<query>` — Search across products, IMEIs, customers, suppliers, invoices, purchases, repair jobs, and payment transactions.
 
 ## 2. Catalog & IMEI Devices
 - `GET /categories`, `POST /categories`, `PUT /categories/:id`, `DELETE /categories/:id`
@@ -35,6 +39,8 @@ Optional Multi-Branch Header: `x-branch-id: <BRANCH_UUID>`
 - `GET /inventory/valuation` — Cost value, retail value, low-stock & out-of-stock alerts.
 
 ## 4. Point of Sale (POS), Sales & Invoices
+- `GET /pos/highlights` — Return `recentlySoldIds` and `frequentlySoldIds` from finalized invoices.
+- `POST /products/scan-batch` — Batch resolve scanned barcodes/IMEIs for dynamic multi-scan billing.
 - `GET /invoices?q=&paymentStatus=&invoiceType=&customerId=&startDate=&endDate=`
 - `GET /invoices/:id`
 - `POST /invoices` — Atomic POS checkout with `idempotencyKey`, GST calculation, stock deduction, IMEI marking, and split/partial/due payments.
@@ -67,8 +73,8 @@ Optional Multi-Branch Header: `x-branch-id: <BRANCH_UUID>`
 - `GET /expenses/categories`, `POST /expenses/categories`, `GET /expenses`, `POST /expenses`, `DELETE /expenses/:id`
 
 ## 9. Dashboard & Reports
-- `GET /dashboard?startDate=&endDate=` — Live database KPIs, trends, top products, category sales, recent transactions.
-- `GET /reports/:type?startDate=&endDate=` — Supports `daily-sales`, `weekly-sales`, `monthly-sales`, `yearly-sales`, `product-sales`, `category-sales`, `profit-margin`, `purchase`, `inventory`, `stock-valuation`, `low-stock`, `customer`, `customer-outstanding`, `supplier-outstanding`, `payments`, `expenses`, `gst`, `repair-jobs`, `technician-performance`.
+- `GET /dashboard?startDate=&endDate=` — Live database KPIs (`inventoryValue`, `salesGrowthPercent`, `previousPeriodSales`, etc.), trends, top products, category sales, recent invoices/purchases, outstanding customers, and recent transactions.
+- `GET /reports/:type?startDate=&endDate=` — Supports `daily-sales`, `weekly-sales`, `monthly-sales`, `yearly-sales`, `product-sales`, `category-sales`, `profit-margin`, `purchase`, `inventory`, `stock-valuation`, `stock-aging`, `low-stock`, `customer`, `customer-insights`, `customer-outstanding`, `supplier-outstanding`, `supplier-payments`, `payments`, `expenses`, `gst`, `repair-jobs`, `service-profitability`, `technician-performance`.
 - `GET /reports/:type/export?format=pdf|xlsx|csv&startDate=&endDate=`
 
 ## 10. Users, Roles, Audit, Settings & Database Maintenance

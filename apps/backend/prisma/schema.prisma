@@ -227,10 +227,11 @@ model User {
   id           String    @id @default(uuid())
   username     String    @unique
   fullName     String
-  email        String?
-  phone        String?
-  passwordHash String
-  roleId       String
+  email           String?
+  phone           String?
+  passwordHash    String
+  recoveryKeyHash String?
+  roleId          String
   branchId     String
   isActive     Boolean   @default(true)
   lastLoginAt  DateTime?

@@ -142,6 +142,21 @@ export class PostgresManager {
     return this.pgBinDir;
   }
 
+  public getLocalCredentials() {
+    const port = this.config.localPgPort || 5433;
+    const password = this.getLocalDbPassword();
+    return {
+      host: '127.0.0.1',
+      port,
+      database: this.config.localDbName,
+      username: this.config.localDbUser,
+      password,
+      dataDir: this.pgDataDir,
+      pgBinDir: this.pgBinDir,
+      connectionUri: `postgresql://${encodeURIComponent(this.config.localDbUser)}:${encodeURIComponent(password)}@127.0.0.1:${port}/${this.config.localDbName}`,
+    };
+  }
+
   public getConnectionInfo() {
     return {
       mode: this.config.dbMode,

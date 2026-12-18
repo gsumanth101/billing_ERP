@@ -14,6 +14,12 @@ import { InvoiceDesigner } from '../components/InvoiceDesigner';
 import { ImeiManagerDialog } from '../components/ImeiManagerDialog';
 import { ShortcutsHelpDialog } from '../components/ShortcutsHelpDialog';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
+import { Illustration } from '../components/Illustration';
+import { StatCard } from '../components/StatCard';
+import { DataTable, DataColumn } from '../components/DataTable';
+import { CommandPalette } from '../components/CommandPalette';
+import { CameraBarcodeDialog } from '../components/CameraBarcodeDialog';
+import { ShoppingCart } from 'lucide-react';
 
 function renderWithProviders(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -29,7 +35,7 @@ describe('MobileShop ERP Frontend Components', () => {
     renderWithProviders(<LoginPage shopName="Apex Mobiles" />);
     expect(screen.getByText('Apex Mobiles')).toBeInTheDocument();
     expect(screen.getByLabelText(/Username/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Password/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Password/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Sign In/i })).toBeInTheDocument();
   });
 
@@ -121,5 +127,108 @@ describe('MobileShop ERP Frontend Components', () => {
     expect(screen.getByText('Screen Recovery Required')).toBeInTheDocument();
     expect(screen.getByText('Test render failure')).toBeInTheDocument();
     spy.mockRestore();
+  });
+
+  it('renders bundled unDraw Illustration asset', () => {
+    renderWithProviders(<Illustration name="dashboard" />);
+    const img = screen.getByRole('img', { name: /Business analytics dashboard illustration/i }) as HTMLImageElement;
+    expect(img).toBeInTheDocument();
+    expect(img.getAttribute('src')).toBeTruthy();
+  });
+
+  it('renders StatCard with value, trend badge, and click handler', () => {
+    const onClick = vi.fn();
+    renderWithProviders(
+      <StatCard
+        label="Today's Sales"
+        value="₹24,500"
+        icon={<ShoppingCart size={18} />}
+        color="#4f46e5"
+        trendPercent={12.5}
+        subtitle="vs yesterday"
+        onClick={onClick}
+      />
+    );
+    expect(screen.getByText("Today's Sales")).toBeInTheDocument();
+    expect(screen.getByText('₹24,500')).toBeInTheDocument();
+    expect(screen.getByText('+12.5%')).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Today's Sales"));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports search, sorting, and empty state in DataTable', () => {
+    interface SampleRow {
+      id: string;
+      name: string;
+      price: number;
+    }
+    const cols: DataColumn<SampleRow>[] = [
+      { id: 'name', label: 'Product', sortable: true, sortValue: (r) => r.name, render: (r) => r.name },
+      { id: 'price', label: 'Price', sortable: true, sortValue: (r) => r.price, render: (r) => `₹${r.price}` },
+    ];
+    const rows: SampleRow[] = [
+      { id: '1', name: 'Galaxy S25', price: 79999 },
+      { id: '2', name: 'iPhone 16', price: 89999 },
+    ];
+
+    renderWithProviders(
+      <DataTable
+        rows={rows}
+        columns={cols}
+        getRowId={(r) => r.id}
+        searchPlaceholder="Search sample..."
+        searchKeys={(r) => r.name}
+        emptyTitle="Nothing found"
+      />
+    );
+    expect(screen.getByText('Galaxy S25')).toBeInTheDocument();
+    expect(screen.getByText('iPhone 16')).toBeInTheDocument();
+
+    const searchInput = screen.getByPlaceholderText('Search sample...');
+    fireEvent.change(searchInput, { target: { value: 'Galaxy' } });
+    expect(screen.getByText('Galaxy S25')).toBeInTheDocument();
+    expect(screen.queryByText('iPhone 16')).not.toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: 'DoesNotExist' } });
+    expect(screen.getByText(/No results for "DoesNotExist"/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Clear Search/i }));
+    expect(screen.getByText('iPhone 16')).toBeInTheDocument();
+  });
+
+  it('renders CommandPalette quick actions and navigates on click', () => {
+    const onClose = vi.fn();
+    const onNavigate = vi.fn();
+    renderWithProviders(<CommandPalette open onClose={onClose} onNavigate={onNavigate} />);
+    expect(screen.getByText('QUICK ACTIONS')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('New Sale / POS Billing'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('pos');
+  });
+
+  it('opens Forgot Password & Offline Recovery dialog from LoginPage', () => {
+    renderWithProviders(<LoginPage shopName="Apex Mobiles" />);
+    fireEvent.click(screen.getByRole('button', { name: /Forgot username or password\?/i }));
+    expect(screen.getByText(/Forgot Username or Password — Offline Recovery/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Find My Username/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Recovery Key or Emergency Code/i)).toBeInTheDocument();
+  });
+
+  it('switches to Create Account (Sign Up) tab on LoginPage', () => {
+    renderWithProviders(<LoginPage shopName="Apex Mobiles" />);
+    fireEvent.click(screen.getByRole('tab', { name: /Create Account \(Sign Up\)/i }));
+    expect(screen.getByLabelText(/Full Name/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Create Account/i })).toBeInTheDocument();
+  });
+
+  it('renders CameraBarcodeDialog and accepts barcode device/manual fallback submissions', () => {
+    const onDetect = vi.fn();
+    const onClose = vi.fn();
+    renderWithProviders(<CameraBarcodeDialog open onClose={onClose} onDetect={onDetect} />);
+    expect(screen.getByText('Camera Barcode & QR Scanner')).toBeInTheDocument();
+    const fallback = screen.getByLabelText(/Manual \/ USB Barcode Fallback/i);
+    fireEvent.change(fallback, { target: { value: '8901234567890' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit/i }));
+    expect(onDetect).toHaveBeenCalledWith('8901234567890');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

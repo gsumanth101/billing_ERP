@@ -626,4 +626,110 @@ describe('MobileShop ERP End-to-End API & Database Integration Suite', () => {
     expect(batchScan.body.data[0].found).toBe(true);
     expect(batchScan.body.data[1].found).toBe(false);
   });
+
+  it('17. Verifies v2.0 universal search, POS highlights, dashboard intelligence, and new reports', async () => {
+    const searchRes = await request(app)
+      .get('/api/v1/search/global?q=Test')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(searchRes.status).toBe(200);
+    expect(Array.isArray(searchRes.body.data.suppliers)).toBe(true);
+    expect(Array.isArray(searchRes.body.data.purchases)).toBe(true);
+    expect(Array.isArray(searchRes.body.data.transactions)).toBe(true);
+
+    const hlRes = await request(app)
+      .get('/api/v1/pos/highlights')
+      .set('Authorization', `Bearer ${cashierToken}`);
+    expect(hlRes.status).toBe(200);
+    expect(Array.isArray(hlRes.body.data.recentlySoldIds)).toBe(true);
+    expect(Array.isArray(hlRes.body.data.frequentlySoldIds)).toBe(true);
+
+    const dashRes = await request(app)
+      .get('/api/v1/dashboard')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(dashRes.status).toBe(200);
+    expect(typeof dashRes.body.data.kpis.inventoryValue).toBe('number');
+    expect(Array.isArray(dashRes.body.data.recentPurchases)).toBe(true);
+    expect(Array.isArray(dashRes.body.data.outstandingCustomers)).toBe(true);
+
+    for (const rpt of ['stock-aging', 'service-profitability', 'customer-insights', 'supplier-payments']) {
+      const rRes = await request(app)
+        .get(`/api/v1/reports/${rpt}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(rRes.status).toBe(200);
+      expect(Array.isArray(rRes.body.data.columns)).toBe(true);
+    }
+  });
+
+  it('18. Supports offline recovery key generation and forgot-password reset flow', async () => {
+    const rkRes = await request(app)
+      .post('/api/v1/auth/recovery-key')
+      .set('Authorization', `Bearer ${cashierToken}`)
+      .send({});
+    expect(rkRes.status).toBe(200);
+    const recoveryKey = rkRes.body.data.recoveryKey as string;
+    expect(recoveryKey).toMatch(/^MS-/);
+
+    const meRes = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${cashierToken}`);
+    const cashierUsername = meRes.body.data.username as string;
+
+    // Invalid recovery code must fail
+    const badReset = await request(app)
+      .post('/api/v1/auth/forgot-password/reset')
+      .send({
+        username: cashierUsername,
+        recoveryCode: 'WRONG-CODE-99',
+        newPassword: 'NewPassword123',
+      });
+    expect(badReset.status).toBe(400);
+
+    // Valid recovery key resets password cleanly
+    const okReset = await request(app)
+      .post('/api/v1/auth/forgot-password/reset')
+      .send({
+        username: cashierUsername,
+        recoveryCode: recoveryKey,
+        newPassword: 'NewPassword123',
+      });
+    expect(okReset.status).toBe(200);
+
+    const newLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ username: cashierUsername, password: 'NewPassword123' });
+    expect(newLogin.status).toBe(200);
+
+    // Sign Up creates a non-admin staff user + returns recovery key, and supports lost-username lookup & reset
+    const suUniq = Date.now().toString().slice(-5);
+    const suUsername = `signup_${suUniq}`;
+    const suRes = await request(app)
+      .post('/api/v1/auth/signup')
+      .send({
+        fullName: 'Signup Staff',
+        username: suUsername,
+        phone: `98450${suUniq}`,
+        email: `${suUsername}@shop.test`,
+        roleName: 'CASHIER',
+        password: 'StaffPass123',
+      });
+    expect(suRes.status).toBe(201);
+    const suRecoveryKey = suRes.body.data.recoveryKey as string;
+    expect(suRecoveryKey).toMatch(/^MS-/);
+
+    const findRes = await request(app)
+      .post('/api/v1/auth/forgot-password/find-account')
+      .send({ recoveryCode: suRecoveryKey });
+    expect(findRes.status).toBe(200);
+    expect(findRes.body.data.matches[0].username).toBe(suUsername);
+
+    const suResetNoUser = await request(app)
+      .post('/api/v1/auth/forgot-password/reset')
+      .send({
+        username: '',
+        recoveryCode: suRecoveryKey,
+        newPassword: 'ResetByKey999',
+      });
+    expect(suResetNoUser.status).toBe(200);
+    expect(suResetNoUser.body.data.recoveredUsername).toBe(suUsername);
+  });
 });

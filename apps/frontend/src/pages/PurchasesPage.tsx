@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -7,6 +7,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Divider,
   Grid2 as Grid,
   MenuItem,
   Stack,
@@ -14,7 +15,6 @@ import {
   TableBody,
   TableCell,
   TableHead,
-  TablePagination,
   TableRow,
   TextField,
   Typography,
@@ -23,10 +23,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CreditCard, Plus } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
-import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { NumberField } from '../components/NumberField';
-import { usePagination } from '../hooks/usePagination';
+import { PageHeader } from '../components/PageHeader';
+import { DataColumn, DataTable } from '../components/DataTable';
+import { RecordDrawer } from '../components/RecordDrawer';
 import { useShortcutListener } from '../utils/shortcuts';
 
 export const PurchasesPage: React.FC = () => {
@@ -34,7 +35,9 @@ export const PurchasesPage: React.FC = () => {
   const { showToast } = useToast();
   const { settings, branchId } = useAppStore();
   const currency = settings?.currencySymbol || '₹';
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
+  const [statusFilter, setStatusFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
   const [supplierId, setSupplierId] = useState('');
   const [supplierBillNo, setSupplierBillNo] = useState('');
@@ -44,26 +47,14 @@ export const PurchasesPage: React.FC = () => {
     { productId: '', quantity: 1, unitCost: 0, gstPercent: 18, imeisText: '' },
   ]);
 
+  const [drawerPurchase, setDrawerPurchase] = useState<any | null>(null);
   const [payPurchase, setPayPurchase] = useState<any | null>(null);
   const [payAmt, setPayAmt] = useState(0);
 
-  const { data: purchases = [] } = useQuery({
+  const { data: purchases = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['purchases', branchId],
     queryFn: async () => (await apiClient.get('/purchases')).data.data,
   });
-
-  const pag = usePagination<any>(purchases);
-
-  useShortcutListener(
-    {
-      'new-record': () => setNewOpen(true),
-      escape: () => {
-        setNewOpen(false);
-        setPayPurchase(null);
-      },
-    },
-    []
-  );
 
   const { data: suppliers = [] } = useQuery({
     queryKey: ['suppliers', branchId],
@@ -74,6 +65,19 @@ export const PurchasesPage: React.FC = () => {
     queryKey: ['products-list', branchId],
     queryFn: async () => (await apiClient.get('/products')).data.data,
   });
+
+  useShortcutListener(
+    {
+      search: () => searchRef.current?.focus(),
+      'new-record': () => setNewOpen(true),
+      escape: () => {
+        setNewOpen(false);
+        setPayPurchase(null);
+        setDrawerPurchase(null);
+      },
+    },
+    []
+  );
 
   const createPurchaseMutation = useMutation({
     mutationFn: async () =>
@@ -88,10 +92,7 @@ export const PurchasesPage: React.FC = () => {
             quantity: i.quantity,
             unitCost: i.unitCost,
             gstPercent: i.gstPercent,
-            imeis: i.imeisText
-              .split(/[\n,]+/)
-              .map((s) => s.trim())
-              .filter(Boolean),
+            imeis: i.imeisText.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean),
           })),
         })
       ).data.data,
@@ -123,78 +124,191 @@ export const PurchasesPage: React.FC = () => {
     onError: (err: any) => showToast(err.message, 'error'),
   });
 
+  const filteredPurchases = statusFilter
+    ? purchases.filter((p: any) => p.paymentStatus === statusFilter)
+    : purchases;
+
+  const columns: DataColumn<any>[] = [
+    {
+      id: 'purchaseNumber',
+      label: 'Purchase #',
+      sortable: true,
+      sortValue: (p) => p.purchaseNumber,
+      exportValue: (p) => p.purchaseNumber,
+      render: (p) => <Typography variant="body2" fontWeight={700}>{p.purchaseNumber}</Typography>,
+    },
+    {
+      id: 'date',
+      label: 'Date',
+      sortable: true,
+      sortValue: (p) => new Date(p.purchaseDate).getTime(),
+      exportValue: (p) => new Date(p.purchaseDate).toLocaleDateString('en-IN'),
+      render: (p) => new Date(p.purchaseDate).toLocaleDateString('en-IN'),
+    },
+    {
+      id: 'supplier',
+      label: 'Supplier',
+      sortable: true,
+      sortValue: (p) => p.supplier?.name || '',
+      exportValue: (p) => p.supplier?.name || '',
+      render: (p) => p.supplier?.name,
+    },
+    {
+      id: 'supplierBillNo',
+      label: 'Supplier Bill #',
+      exportValue: (p) => p.supplierBillNo || '-',
+      render: (p) => p.supplierBillNo || '-',
+    },
+    {
+      id: 'grandTotal',
+      label: 'Grand Total',
+      align: 'right',
+      sortable: true,
+      sortValue: (p) => Number(p.grandTotal),
+      exportValue: (p) => Number(p.grandTotal),
+      render: (p) => <Typography variant="body2" className="tabular-nums" fontWeight={600}>{currency}{Number(p.grandTotal).toFixed(2)}</Typography>,
+    },
+    {
+      id: 'paidAmount',
+      label: 'Paid',
+      align: 'right',
+      exportValue: (p) => Number(p.paidAmount),
+      render: (p) => <Typography variant="body2" className="tabular-nums">{currency}{Number(p.paidAmount).toFixed(2)}</Typography>,
+    },
+    {
+      id: 'balanceDue',
+      label: 'Balance Due',
+      align: 'right',
+      sortable: true,
+      sortValue: (p) => Number(p.balanceDue),
+      exportValue: (p) => Number(p.balanceDue),
+      render: (p) => (
+        <Typography variant="body2" className="tabular-nums" fontWeight={600} color={Number(p.balanceDue) > 0 ? 'error.main' : 'text.primary'}>
+          {currency}{Number(p.balanceDue).toFixed(2)}
+        </Typography>
+      ),
+    },
+    {
+      id: 'status',
+      label: 'Status',
+      sortable: true,
+      sortValue: (p) => p.paymentStatus,
+      exportValue: (p) => p.paymentStatus,
+      render: (p) => <Chip size="small" label={p.paymentStatus} color={p.paymentStatus === 'PAID' ? 'success' : 'warning'} />,
+    },
+    {
+      id: 'actions',
+      label: 'Action',
+      align: 'right',
+      render: (p) =>
+        Number(p.balanceDue) > 0 ? (
+          <Button
+            size="small"
+            startIcon={<CreditCard size={14} />}
+            onClick={(e) => {
+              e.stopPropagation();
+              setPayPurchase(p);
+              setPayAmt(Number(p.balanceDue));
+            }}
+          >
+            Pay
+          </Button>
+        ) : null,
+    },
+  ];
+
   return (
     <Stack spacing={2.5}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Box>
-          <Typography variant="h4">Purchases & Stock Receiving</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Record supplier purchases, receive serialized IMEI devices, and track supplier payables
-          </Typography>
-        </Box>
-        <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setNewOpen(true)}>
-          New Purchase Bill (Ctrl+N)
-        </Button>
-      </Stack>
+      <PageHeader
+        title="Purchases & Stock Receiving"
+        subtitle="Record supplier purchase bills, receive serialized IMEI stock, and settle supplier dues"
+        actions={
+          <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setNewOpen(true)}>
+            New Purchase Bill (Ctrl+N)
+          </Button>
+        }
+      />
 
-      <GlassCard sx={{ overflowX: 'auto' }}>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Purchase #</TableCell>
-              <TableCell>Date</TableCell>
-              <TableCell>Supplier</TableCell>
-              <TableCell>Supplier Bill</TableCell>
-              <TableCell align="right">Grand Total</TableCell>
-              <TableCell align="right">Paid</TableCell>
-              <TableCell align="right">Balance Due</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell align="right">Action</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {pag.pagedRows.map((p: any) => (
-              <TableRow key={p.id} hover>
-                <TableCell sx={{ fontWeight: 600 }}>{p.purchaseNumber}</TableCell>
-                <TableCell>{new Date(p.purchaseDate).toLocaleDateString()}</TableCell>
-                <TableCell>{p.supplier?.name}</TableCell>
-                <TableCell>{p.supplierBillNo || '-'}</TableCell>
-                <TableCell align="right" className="tabular-nums">{currency}{Number(p.grandTotal).toFixed(2)}</TableCell>
-                <TableCell align="right" className="tabular-nums">{currency}{Number(p.paidAmount).toFixed(2)}</TableCell>
-                <TableCell align="right" className="tabular-nums">{currency}{Number(p.balanceDue).toFixed(2)}</TableCell>
-                <TableCell>
-                  <Chip size="small" label={p.paymentStatus} color={p.paymentStatus === 'PAID' ? 'success' : 'warning'} />
-                </TableCell>
-                <TableCell align="right">
-                  {Number(p.balanceDue) > 0 && (
-                    <Button
-                      size="small"
-                      startIcon={<CreditCard size={14} />}
-                      onClick={() => {
-                        setPayPurchase(p);
-                        setPayAmt(Number(p.balanceDue));
-                      }}
-                    >
-                      Pay
-                    </Button>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        <TablePagination
-          component="div"
-          count={pag.totalCount}
-          page={pag.page}
-          rowsPerPage={pag.rowsPerPage}
-          onPageChange={pag.onPageChange}
-          onRowsPerPageChange={pag.onRowsPerPageChange}
-        />
-      </GlassCard>
+      <DataTable
+        rows={filteredPurchases}
+        columns={columns}
+        getRowId={(p) => p.id}
+        loading={isLoading}
+        isError={isError}
+        onRetry={() => refetch()}
+        searchInputRef={searchRef}
+        searchPlaceholder="Search purchase #, supplier name, or supplier bill #..."
+        searchKeys={(p) => `${p.purchaseNumber} ${p.supplier?.name || ''} ${p.supplierBillNo || ''}`}
+        hasActiveFilter={Boolean(statusFilter)}
+        onResetFilters={() => setStatusFilter('')}
+        filters={
+          <TextField
+            select
+            size="small"
+            label="Payment Status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            sx={{ minWidth: 155 }}
+          >
+            <MenuItem value="">All</MenuItem>
+            <MenuItem value="PAID">Paid</MenuItem>
+            <MenuItem value="PARTIAL">Partial</MenuItem>
+            <MenuItem value="DUE">Due</MenuItem>
+          </TextField>
+        }
+        onRowClick={(p) => setDrawerPurchase(p)}
+        exportTitle="Purchases Register"
+        exportFileName="mobileshop-purchases"
+        emptyIllustration="purchases"
+        emptyTitle="No purchase bills recorded yet"
+        emptyDescription="Record your supplier stock bills to automatically update inventory quantities and IMEI stock."
+        emptyActionLabel="New Purchase Bill"
+        onEmptyAction={() => setNewOpen(true)}
+      />
+
+      <RecordDrawer
+        open={Boolean(drawerPurchase)}
+        onClose={() => setDrawerPurchase(null)}
+        title={drawerPurchase ? `Purchase ${drawerPurchase.purchaseNumber}` : ''}
+        subtitle={drawerPurchase ? `${drawerPurchase.supplier?.name} • ${new Date(drawerPurchase.purchaseDate).toLocaleDateString('en-IN')}` : undefined}
+        width={540}
+      >
+        {drawerPurchase && (
+          <Stack spacing={2}>
+            <Stack direction="row" justifyContent="space-between">
+              <Typography variant="body2">Grand Total</Typography>
+              <Typography variant="subtitle1" fontWeight={700} className="tabular-nums">{currency}{Number(drawerPurchase.grandTotal).toFixed(2)}</Typography>
+            </Stack>
+            <Stack direction="row" justifyContent="space-between">
+              <Typography variant="body2">Balance Payable</Typography>
+              <Typography variant="body2" color="error.main" fontWeight={700} className="tabular-nums">{currency}{Number(drawerPurchase.balanceDue).toFixed(2)}</Typography>
+            </Stack>
+            <Divider />
+            <Typography variant="subtitle2">Items Received</Typography>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Product</TableCell>
+                  <TableCell align="right">Qty</TableCell>
+                  <TableCell align="right">Cost</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {(drawerPurchase.items || []).map((item: any) => (
+                  <TableRow key={item.id}>
+                    <TableCell>{item.product?.name || item.productId}</TableCell>
+                    <TableCell align="right">{item.quantity}</TableCell>
+                    <TableCell align="right" className="tabular-nums">{currency}{Number(item.lineTotal).toFixed(2)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Stack>
+        )}
+      </RecordDrawer>
 
       <Dialog open={newOpen} onClose={() => setNewOpen(false)} maxWidth="md" fullWidth>
-        <DialogTitle>Record Supplier Purchase & Stock In</DialogTitle>
+        <DialogTitle>Record Supplier Purchase &amp; Stock In</DialogTitle>
         <DialogContent dividers>
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, sm: 6 }}>
@@ -322,7 +436,7 @@ export const PurchasesPage: React.FC = () => {
         <DialogActions>
           <Button onClick={() => setNewOpen(false)}>Cancel</Button>
           <Button variant="contained" onClick={() => createPurchaseMutation.mutate()} disabled={createPurchaseMutation.isPending}>
-            Save Purchase & Receive Stock
+            Save Purchase &amp; Receive Stock
           </Button>
         </DialogActions>
       </Dialog>

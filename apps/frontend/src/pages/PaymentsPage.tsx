@@ -10,23 +10,19 @@ import {
   Grid2 as Grid,
   MenuItem,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TablePagination,
-  TableRow,
   TextField,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Lock, Unlock } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Lock, Unlock, Wallet } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { NumberField } from '../components/NumberField';
-import { usePagination } from '../hooks/usePagination';
+import { PageHeader } from '../components/PageHeader';
+import { StatCard } from '../components/StatCard';
+import { DataColumn, DataTable } from '../components/DataTable';
 import { useShortcutListener } from '../utils/shortcuts';
 
 export const PaymentsPage: React.FC = () => {
@@ -42,7 +38,7 @@ export const PaymentsPage: React.FC = () => {
   const [actualClosing, setActualClosing] = useState(0);
   const [regNotes, setRegNotes] = useState('');
 
-  const { data: payments = [] } = useQuery({
+  const { data: payments = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['payments', branchId, methodFilter],
     queryFn: async () => {
       const qs = methodFilter ? `?method=${methodFilter}` : '';
@@ -54,8 +50,6 @@ export const PaymentsPage: React.FC = () => {
     queryKey: ['cash-register-current', branchId],
     queryFn: async () => (await apiClient.get('/cash-register/current')).data.data,
   });
-
-  const pag = usePagination<any>(payments);
 
   useShortcutListener(
     {
@@ -87,49 +81,78 @@ export const PaymentsPage: React.FC = () => {
     onError: (err: any) => showToast(err.message, 'error'),
   });
 
+  const columns: DataColumn<any>[] = [
+    {
+      id: 'paymentNumber',
+      label: 'Payment #',
+      sortable: true,
+      sortValue: (p) => p.paymentNumber,
+      exportValue: (p) => p.paymentNumber,
+      render: (p) => <Typography variant="body2" fontWeight={700}>{p.paymentNumber}</Typography>,
+    },
+    {
+      id: 'date',
+      label: 'Date',
+      sortable: true,
+      sortValue: (p) => new Date(p.paymentDate).getTime(),
+      exportValue: (p) => new Date(p.paymentDate).toLocaleString('en-IN'),
+      render: (p) => new Date(p.paymentDate).toLocaleString('en-IN'),
+    },
+    {
+      id: 'direction',
+      label: 'Direction',
+      sortable: true,
+      sortValue: (p) => p.direction,
+      exportValue: (p) => p.direction,
+      render: (p) => <Chip size="small" label={p.direction} color={p.direction === 'IN' ? 'success' : 'error'} />,
+    },
+    {
+      id: 'category',
+      label: 'Category',
+      exportValue: (p) => p.category,
+      render: (p) => p.category,
+    },
+    {
+      id: 'method',
+      label: 'Method',
+      sortable: true,
+      sortValue: (p) => p.paymentMethod,
+      exportValue: (p) => p.paymentMethod,
+      render: (p) => p.paymentMethod,
+    },
+    {
+      id: 'party',
+      label: 'Party / Ref',
+      exportValue: (p) => `${p.customer?.name || p.supplier?.name || '-'} ${p.invoice?.invoiceNumber || p.purchaseInvoice?.purchaseNumber || p.repairJob?.jobNumber || ''}`.trim(),
+      render: (p) => (
+        <span>
+          {p.customer?.name || p.supplier?.name || '-'}{' '}
+          {p.invoice?.invoiceNumber || p.purchaseInvoice?.purchaseNumber || p.repairJob?.jobNumber || ''}
+        </span>
+      ),
+    },
+    {
+      id: 'amount',
+      label: 'Amount',
+      align: 'right',
+      sortable: true,
+      sortValue: (p) => Number(p.amount),
+      exportValue: (p) => Number(p.amount),
+      render: (p) => (
+        <Typography variant="body2" className="tabular-nums" fontWeight={600}>
+          {currency}{Number(p.amount).toFixed(2)}
+        </Typography>
+      ),
+    },
+  ];
+
   return (
     <Stack spacing={2.5}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2}>
-        <Box>
-          <Typography variant="h4">Payments & Cash Register</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Track Cash, UPI, Card, Bank Transfer transactions and daily cash drawer opening/closing
-          </Typography>
-        </Box>
-        <TextField
-          select
-          size="small"
-          label="Method"
-          value={methodFilter}
-          onChange={(e) => setMethodFilter(e.target.value)}
-          sx={{ minWidth: 160 }}
-        >
-          <MenuItem value="">All Methods</MenuItem>
-          <MenuItem value="CASH">Cash</MenuItem>
-          <MenuItem value="UPI">UPI</MenuItem>
-          <MenuItem value="CARD">Card</MenuItem>
-          <MenuItem value="BANK_TRANSFER">Bank Transfer</MenuItem>
-        </TextField>
-      </Stack>
-
-      <GlassCard sx={{ p: 2.5 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} gap={2}>
-          <Box>
-            <Typography variant="h6">Daily Cash Register</Typography>
-            {currentReg ? (
-              <Grid container spacing={3} mt={0.5}>
-                <Grid><Typography variant="caption" color="text.secondary">Opening</Typography><Typography fontWeight={700}>{currency}{Number(currentReg.openingBalance).toFixed(2)}</Typography></Grid>
-                <Grid><Typography variant="caption" color="text.secondary">Cash In</Typography><Typography fontWeight={700} color="success.main">+{currency}{Number(currentReg.cashIn).toFixed(2)}</Typography></Grid>
-                <Grid><Typography variant="caption" color="text.secondary">Cash Out</Typography><Typography fontWeight={700} color="error.main">-{currency}{Number(currentReg.cashOut).toFixed(2)}</Typography></Grid>
-                <Grid><Typography variant="caption" color="text.secondary">Expected Closing</Typography><Typography fontWeight={700} color="primary.main">{currency}{Number(currentReg.expectedClosing).toFixed(2)}</Typography></Grid>
-              </Grid>
-            ) : (
-              <Typography variant="body2" color="text.secondary">
-                No cash register session is currently open for this branch.
-              </Typography>
-            )}
-          </Box>
-          {currentReg ? (
+      <PageHeader
+        title="Payments & Cash Register"
+        subtitle="Track Cash, UPI, Card, and Bank receipts alongside daily drawer opening and closing reconciliation"
+        actions={
+          currentReg ? (
             <Button
               variant="contained"
               color="warning"
@@ -139,65 +162,82 @@ export const PaymentsPage: React.FC = () => {
                 setCloseRegDialog(true);
               }}
             >
-              Close Register
+              Close Cash Register
             </Button>
           ) : (
             <Button variant="contained" startIcon={<Unlock size={16} />} onClick={() => setOpenRegDialog(true)}>
               Open Cash Register
             </Button>
-          )}
-        </Stack>
-      </GlassCard>
+          )
+        }
+      />
 
-      <GlassCard sx={{ overflowX: 'auto' }}>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Payment #</TableCell>
-              <TableCell>Date</TableCell>
-              <TableCell>Direction</TableCell>
-              <TableCell>Category</TableCell>
-              <TableCell>Method</TableCell>
-              <TableCell>Party / Ref</TableCell>
-              <TableCell align="right">Amount</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {pag.pagedRows.map((p: any) => (
-              <TableRow key={p.id} hover>
-                <TableCell sx={{ fontWeight: 600 }}>{p.paymentNumber}</TableCell>
-                <TableCell>{new Date(p.paymentDate).toLocaleString()}</TableCell>
-                <TableCell>
-                  <Chip size="small" label={p.direction} color={p.direction === 'IN' ? 'success' : 'error'} />
-                </TableCell>
-                <TableCell>{p.category}</TableCell>
-                <TableCell>{p.paymentMethod}</TableCell>
-                <TableCell>
-                  {p.customer?.name || p.supplier?.name || '-'}{' '}
-                  {p.invoice?.invoiceNumber || p.purchaseInvoice?.purchaseNumber || p.repairJob?.jobNumber || ''}
-                </TableCell>
-                <TableCell align="right" className="tabular-nums">
-                  {currency}{Number(p.amount).toFixed(2)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        <TablePagination
-          component="div"
-          count={pag.totalCount}
-          page={pag.page}
-          rowsPerPage={pag.rowsPerPage}
-          onPageChange={pag.onPageChange}
-          onRowsPerPageChange={pag.onRowsPerPageChange}
-        />
-      </GlassCard>
+      {currentReg ? (
+        <Grid container spacing={2}>
+          <Grid size={{ xs: 6, md: 3 }}>
+            <StatCard label="Opening Balance" value={`${currency}${Number(currentReg.openingBalance).toFixed(2)}`} icon={<Wallet size={20} />} color="#4F46E5" />
+          </Grid>
+          <Grid size={{ xs: 6, md: 3 }}>
+            <StatCard label="Cash Collected (In)" value={`+${currency}${Number(currentReg.cashIn).toFixed(2)}`} icon={<ArrowDownLeft size={20} />} color="#059669" />
+          </Grid>
+          <Grid size={{ xs: 6, md: 3 }}>
+            <StatCard label="Cash Paid Out" value={`-${currency}${Number(currentReg.cashOut).toFixed(2)}`} icon={<ArrowUpRight size={20} />} color="#DC2626" />
+          </Grid>
+          <Grid size={{ xs: 6, md: 3 }}>
+            <StatCard label="Expected Drawer Balance" value={`${currency}${Number(currentReg.expectedClosing).toFixed(2)}`} icon={<Wallet size={20} />} color="#0891B2" />
+          </Grid>
+        </Grid>
+      ) : (
+        <GlassCard sx={{ p: 2 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+            <Box>
+              <Typography variant="subtitle1" fontWeight={700}>Daily Cash Register is Closed</Typography>
+              <Typography variant="body2" color="text.secondary">Open a cash register session to track drawer cash-in, cash-out, and end-of-day variance.</Typography>
+            </Box>
+            <Button variant="outlined" startIcon={<Unlock size={15} />} onClick={() => setOpenRegDialog(true)}>Open Register</Button>
+          </Stack>
+        </GlassCard>
+      )}
+
+      <DataTable
+        rows={payments}
+        columns={columns}
+        getRowId={(p) => p.id}
+        loading={isLoading}
+        isError={isError}
+        onRetry={() => refetch()}
+        searchPlaceholder="Search payment #, customer, supplier, or invoice #..."
+        searchKeys={(p) => `${p.paymentNumber} ${p.customer?.name || ''} ${p.supplier?.name || ''} ${p.invoice?.invoiceNumber || ''} ${p.paymentMethod}`}
+        hasActiveFilter={Boolean(methodFilter)}
+        onResetFilters={() => setMethodFilter('')}
+        filters={
+          <TextField
+            select
+            size="small"
+            label="Method"
+            value={methodFilter}
+            onChange={(e) => setMethodFilter(e.target.value)}
+            sx={{ minWidth: 160 }}
+          >
+            <MenuItem value="">All Methods</MenuItem>
+            <MenuItem value="CASH">Cash</MenuItem>
+            <MenuItem value="UPI">UPI</MenuItem>
+            <MenuItem value="CARD">Card</MenuItem>
+            <MenuItem value="BANK_TRANSFER">Bank Transfer</MenuItem>
+          </TextField>
+        }
+        exportTitle="Payment Transactions"
+        exportFileName="mobileshop-payments"
+        emptyIllustration="payments"
+        emptyTitle="No payment transactions yet"
+        emptyDescription="Customer payments, supplier settlements, and repair advances will appear here."
+      />
 
       <Dialog open={openRegDialog} onClose={() => setOpenRegDialog(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Open Cash Register</DialogTitle>
+        <DialogTitle>Open Daily Cash Register</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
-            <NumberField label="Opening Cash Balance" value={openingBalance} onValueChange={(v) => setOpeningBalance(v)} fullWidth />
+            <NumberField label="Opening Cash Balance" value={openingBalance} onValueChange={setOpeningBalance} fullWidth />
             <TextField label="Notes" value={regNotes} onChange={(e) => setRegNotes(e.target.value)} fullWidth />
           </Stack>
         </DialogContent>
@@ -211,16 +251,14 @@ export const PaymentsPage: React.FC = () => {
         <DialogTitle>Close Cash Register</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
-            <Typography variant="body2">
-              Expected Cash: <strong>{currency}{Number(currentReg?.expectedClosing || 0).toFixed(2)}</strong>
-            </Typography>
-            <NumberField label="Actual Counted Cash" value={actualClosing} onValueChange={(v) => setActualClosing(v)} fullWidth />
+            <Typography variant="body2">Expected Closing: <strong>{currency}{Number(currentReg?.expectedClosing || 0).toFixed(2)}</strong></Typography>
+            <NumberField label="Actual Counted Cash" value={actualClosing} onValueChange={setActualClosing} fullWidth />
             <TextField label="Closing Notes" value={regNotes} onChange={(e) => setRegNotes(e.target.value)} fullWidth />
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCloseRegDialog(false)}>Cancel</Button>
-          <Button variant="contained" color="warning" onClick={() => closeRegMutation.mutate()}>Close Register</Button>
+          <Button variant="contained" color="warning" onClick={() => closeRegMutation.mutate()}>Close &amp; Reconcile</Button>
         </DialogActions>
       </Dialog>
     </Stack>

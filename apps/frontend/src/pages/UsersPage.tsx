@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Box,
   Button,
   Checkbox,
   Chip,
@@ -10,26 +9,31 @@ import {
   DialogTitle,
   FormControlLabel,
   Grid2 as Grid,
+  IconButton,
   MenuItem,
   Stack,
   Switch,
   Tab,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TablePagination,
-  TableRow,
   Tabs,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Shield } from 'lucide-react';
+import { KeyRound, Plus, Shield } from 'lucide-react';
+import {
+  collapseWhitespace,
+  formatPhoneInput,
+  formatUsernameInput,
+  validatePassword,
+  validatePhone,
+  validateUsername,
+} from '@mobileshop/shared';
 import { apiClient } from '../api/client';
 import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
-import { usePagination } from '../hooks/usePagination';
+import { PageHeader } from '../components/PageHeader';
+import { DataColumn, DataTable } from '../components/DataTable';
 import { useShortcutListener } from '../utils/shortcuts';
 
 export const UsersPage: React.FC = () => {
@@ -54,7 +58,11 @@ export const UsersPage: React.FC = () => {
     permissions: [] as string[],
   });
 
-  const { data: users = [] } = useQuery({
+  const [resetTarget, setResetTarget] = useState<{ id: string; fullName: string; username: string } | null>(null);
+  const [resetPwd, setResetPwd] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
+
+  const { data: users = [], isLoading: usersLoading } = useQuery({
     queryKey: ['users-list'],
     queryFn: async () => (await apiClient.get('/users')).data.data,
   });
@@ -69,21 +77,17 @@ export const UsersPage: React.FC = () => {
     queryFn: async () => (await apiClient.get('/permissions')).data.data as string[],
   });
 
-  const { data: loginHistory = [] } = useQuery({
+  const { data: loginHistory = [], isLoading: loginsLoading } = useQuery({
     queryKey: ['login-history'],
     queryFn: async () => (await apiClient.get('/audit/logins')).data.data,
     enabled: tab === 2,
   });
 
-  const { data: auditLogs = [] } = useQuery({
+  const { data: auditLogs = [], isLoading: auditLoading } = useQuery({
     queryKey: ['audit-logs'],
     queryFn: async () => (await apiClient.get('/audit/logs')).data.data,
     enabled: tab === 3,
   });
-
-  const userPag = usePagination<any>(users);
-  const loginPag = usePagination<any>(loginHistory);
-  const auditPag = usePagination<any>(auditLogs);
 
   useShortcutListener(
     {
@@ -100,12 +104,46 @@ export const UsersPage: React.FC = () => {
   );
 
   const createUserMutation = useMutation({
-    mutationFn: async () => (await apiClient.post('/users', userForm)).data.data,
+    mutationFn: async () => {
+      const fullName = collapseWhitespace(userForm.fullName);
+      if (fullName.length < 2) throw new Error('Full Name must be at least 2 characters.');
+      const uErr = validateUsername(userForm.username);
+      if (uErr) throw new Error(uErr);
+      const pErr = validatePassword(userForm.password, 6);
+      if (pErr) throw new Error(pErr);
+      const phErr = userForm.phone ? validatePhone(userForm.phone, false) : '';
+      if (phErr) throw new Error(phErr);
+      return (
+        await apiClient.post('/users', {
+          ...userForm,
+          fullName,
+          username: formatUsernameInput(userForm.username),
+          phone: userForm.phone.trim(),
+        })
+      ).data.data;
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['users-list'] });
       setUserOpen(false);
       setUserForm({ username: '', fullName: '', email: '', phone: '', password: '', roleId: '' });
       showToast('Employee account created.', 'success');
+    },
+    onError: (err: any) => showToast(err.message, 'error'),
+  });
+
+  const resetUserPwdMutation = useMutation({
+    mutationFn: async () => {
+      if (!resetTarget) throw new Error('No user selected.');
+      const pErr = validatePassword(resetPwd, 6);
+      if (pErr) throw new Error(pErr);
+      if (resetPwd !== resetConfirm) throw new Error('Passwords do not match.');
+      return (await apiClient.put(`/users/${resetTarget.id}`, { password: resetPwd })).data.data;
+    },
+    onSuccess: () => {
+      showToast(`Password reset for @${resetTarget?.username}.`, 'success');
+      setResetTarget(null);
+      setResetPwd('');
+      setResetConfirm('');
     },
     onError: (err: any) => showToast(err.message, 'error'),
   });
@@ -130,193 +168,232 @@ export const UsersPage: React.FC = () => {
     onError: (err: any) => showToast(err.message, 'error'),
   });
 
-  return (
-    <Stack spacing={2.5}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2}>
-        <Box>
-          <Typography variant="h4">Employees, Roles & Audit Logs</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Manage staff logins, custom RBAC roles, login history, and system activity audit trail
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1}>
-          <Button variant="outlined" startIcon={<Shield size={16} />} onClick={() => setRoleOpen(true)}>
-            New Custom Role
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<Plus size={18} />}
-            onClick={() => {
-              setUserForm({ ...userForm, roleId: roles[0]?.id || '' });
-              setUserOpen(true);
+  const userCols: DataColumn<any>[] = [
+    { id: 'fullName', label: 'Full Name', sortable: true, sortValue: (u) => u.fullName, exportValue: (u) => u.fullName, render: (u) => <Typography variant="body2" fontWeight={600}>{u.fullName}</Typography> },
+    { id: 'username', label: 'Username', exportValue: (u) => u.username, render: (u) => `@${u.username}` },
+    { id: 'role', label: 'Role', exportValue: (u) => u.role?.name || '-', render: (u) => <Chip size="small" label={u.role?.name} color="primary" variant="outlined" /> },
+    { id: 'branch', label: 'Branch', exportValue: (u) => u.branch?.name || '-', render: (u) => u.branch?.name },
+    { id: 'lastLogin', label: 'Last Login', exportValue: (u) => u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('en-IN') : 'Never', render: (u) => u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('en-IN') : 'Never' },
+    {
+      id: 'active',
+      label: 'Active',
+      render: (u) => (
+        <Switch size="small" checked={u.isActive} onChange={(e) => toggleUserActiveMutation.mutate({ id: u.id, isActive: e.target.checked })} />
+      ),
+    },
+    {
+      id: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (u) => (
+        <Tooltip title="Reset Password (Forgot Password Support)">
+          <IconButton
+            size="small"
+            onClick={(e) => {
+              e.stopPropagation();
+              setResetTarget({ id: u.id, fullName: u.fullName, username: u.username });
+              setResetPwd('');
+              setResetConfirm('');
             }}
           >
-            Add Employee
-          </Button>
-        </Stack>
-      </Stack>
+            <KeyRound size={16} />
+          </IconButton>
+        </Tooltip>
+      ),
+    },
+  ];
 
-      <GlassCard sx={{ p: 2 }}>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
+  const roleCols: DataColumn<any>[] = [
+    { id: 'name', label: 'Role', exportValue: (r) => r.name, render: (r) => <Typography variant="body2" fontWeight={700}>{r.name}</Typography> },
+    { id: 'type', label: 'Type', exportValue: (r) => (r.isSystem ? 'System' : 'Custom'), render: (r) => (r.isSystem ? 'System' : 'Custom') },
+    { id: 'users', label: 'Users', align: 'right', exportValue: (r) => r._count?.users ?? 0, render: (r) => r._count?.users ?? 0 },
+    { id: 'perms', label: 'Granted Permissions', render: (r) => <Chip size="small" label={`${r.permissions?.length || 0} permissions`} /> },
+  ];
+
+  const loginCols: DataColumn<any>[] = [
+    { id: 'time', label: 'Time', exportValue: (h) => new Date(h.createdAt).toLocaleString('en-IN'), render: (h) => new Date(h.createdAt).toLocaleString('en-IN') },
+    { id: 'username', label: 'Username', exportValue: (h) => h.username, render: (h) => h.username },
+    { id: 'status', label: 'Status', exportValue: (h) => (h.success ? 'SUCCESS' : 'FAILED'), render: (h) => <Chip size="small" label={h.success ? 'SUCCESS' : 'FAILED'} color={h.success ? 'success' : 'error'} /> },
+    { id: 'reason', label: 'IP / Reason', exportValue: (h) => h.reason || h.ipAddress || '-', render: (h) => h.reason || h.ipAddress || '-' },
+  ];
+
+  const auditCols: DataColumn<any>[] = [
+    { id: 'time', label: 'Time', exportValue: (a) => new Date(a.createdAt).toLocaleString('en-IN'), render: (a) => new Date(a.createdAt).toLocaleString('en-IN') },
+    { id: 'user', label: 'User', exportValue: (a) => a.user?.fullName || 'System', render: (a) => a.user?.fullName || 'System' },
+    { id: 'action', label: 'Action', exportValue: (a) => a.action, render: (a) => <Chip size="small" label={a.action} variant="outlined" /> },
+    { id: 'entity', label: 'Entity', exportValue: (a) => `${a.entityType} ${a.entityId || ''}`, render: (a) => `${a.entityType} ${a.entityId ? `(${a.entityId.slice(0, 8)})` : ''}` },
+  ];
+
+  return (
+    <Stack spacing={2.5}>
+      <PageHeader
+        title="Employees, Roles & Audit Logs"
+        subtitle="Manage staff accounts, role-based permissions, sign-in history, and store activity logs"
+        actions={
+          <>
+            <Button variant="outlined" startIcon={<Shield size={16} />} onClick={() => setRoleOpen(true)}>
+              New Custom Role
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<Plus size={18} />}
+              onClick={() => {
+                setUserForm({ ...userForm, roleId: roles[0]?.id || '' });
+                setUserOpen(true);
+              }}
+            >
+              Add Employee (Ctrl+N)
+            </Button>
+          </>
+        }
+      />
+
+      <GlassCard sx={{ px: 2, pt: 1 }}>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
           <Tab label="Users & Staff" />
           <Tab label="Roles & Permissions" />
           <Tab label="Login History" />
-          <Tab label="Activity Logs" />
+          <Tab label="Activity Audit Logs" />
         </Tabs>
-
-        {tab === 0 && (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Full Name</TableCell>
-                <TableCell>Username</TableCell>
-                <TableCell>Role</TableCell>
-                <TableCell>Branch</TableCell>
-                <TableCell>Last Login</TableCell>
-                <TableCell>Active</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {userPag.pagedRows.map((u: any) => (
-                <TableRow key={u.id}>
-                  <TableCell sx={{ fontWeight: 600 }}>{u.fullName}</TableCell>
-                  <TableCell>@{u.username}</TableCell>
-                  <TableCell><Chip size="small" label={u.role?.name} color="primary" variant="outlined" /></TableCell>
-                  <TableCell>{u.branch?.name}</TableCell>
-                  <TableCell>{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never'}</TableCell>
-                  <TableCell>
-                    <Switch
-                      size="small"
-                      checked={u.isActive}
-                      onChange={(e) => toggleUserActiveMutation.mutate({ id: u.id, isActive: e.target.checked })}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-        {tab === 0 && (
-          <TablePagination
-            component="div"
-            count={userPag.totalCount}
-            page={userPag.page}
-            rowsPerPage={userPag.rowsPerPage}
-            onPageChange={userPag.onPageChange}
-            onRowsPerPageChange={userPag.onRowsPerPageChange}
-          />
-        )}
-
-        {tab === 1 && (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Role</TableCell>
-                <TableCell>Type</TableCell>
-                <TableCell>Users</TableCell>
-                <TableCell>Granted Permissions</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {roles.map((r: any) => (
-                <TableRow key={r.id}>
-                  <TableCell sx={{ fontWeight: 700 }}>{r.name}</TableCell>
-                  <TableCell>{r.isSystem ? 'System' : 'Custom'}</TableCell>
-                  <TableCell>{r._count?.users ?? 0}</TableCell>
-                  <TableCell>
-                    <Chip size="small" label={`${r.permissions?.length || 0} permissions`} />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-
-        {tab === 2 && (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Time</TableCell>
-                <TableCell>Username</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell>IP / Reason</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {loginPag.pagedRows.map((h: any) => (
-                <TableRow key={h.id}>
-                  <TableCell>{new Date(h.createdAt).toLocaleString()}</TableCell>
-                  <TableCell>{h.username}</TableCell>
-                  <TableCell>
-                    <Chip size="small" label={h.success ? 'SUCCESS' : 'FAILED'} color={h.success ? 'success' : 'error'} />
-                  </TableCell>
-                  <TableCell>{h.reason || h.ipAddress || '-'}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-        {tab === 2 && (
-          <TablePagination
-            component="div"
-            count={loginPag.totalCount}
-            page={loginPag.page}
-            rowsPerPage={loginPag.rowsPerPage}
-            onPageChange={loginPag.onPageChange}
-            onRowsPerPageChange={loginPag.onRowsPerPageChange}
-          />
-        )}
-
-        {tab === 3 && (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Time</TableCell>
-                <TableCell>User</TableCell>
-                <TableCell>Action</TableCell>
-                <TableCell>Entity</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {auditPag.pagedRows.map((a: any) => (
-                <TableRow key={a.id}>
-                  <TableCell>{new Date(a.createdAt).toLocaleString()}</TableCell>
-                  <TableCell>{a.user?.fullName || 'System'}</TableCell>
-                  <TableCell><Chip size="small" label={a.action} variant="outlined" /></TableCell>
-                  <TableCell>{a.entityType} {a.entityId ? `(${a.entityId.slice(0, 8)})` : ''}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-        {tab === 3 && (
-          <TablePagination
-            component="div"
-            count={auditPag.totalCount}
-            page={auditPag.page}
-            rowsPerPage={auditPag.rowsPerPage}
-            onPageChange={auditPag.onPageChange}
-            onRowsPerPageChange={auditPag.onRowsPerPageChange}
-          />
-        )}
       </GlassCard>
+
+      {tab === 0 && (
+        <DataTable
+          rows={users}
+          columns={userCols}
+          getRowId={(u) => u.id}
+          loading={usersLoading}
+          searchKeys={(u) => `${u.fullName} ${u.username} ${u.role?.name || ''}`}
+          searchPlaceholder="Search staff by name, username, or role..."
+          exportTitle="Employees"
+          exportFileName="mobileshop-employees"
+          emptyIllustration="employees"
+          emptyTitle="No staff accounts found"
+          emptyDescription="Add cashiers, managers, or technicians with tailored permissions."
+        />
+      )}
+
+      {tab === 1 && (
+        <DataTable
+          rows={roles}
+          columns={roleCols}
+          getRowId={(r) => r.id}
+          searchKeys={(r) => r.name}
+          searchPlaceholder="Search roles..."
+          emptyIllustration="employees"
+        />
+      )}
+
+      {tab === 2 && (
+        <DataTable
+          rows={loginHistory}
+          columns={loginCols}
+          getRowId={(h) => h.id}
+          loading={loginsLoading}
+          searchKeys={(h) => `${h.username} ${h.reason || ''}`}
+          searchPlaceholder="Search login history..."
+          exportTitle="Login History"
+          exportFileName="mobileshop-login-history"
+          emptyIllustration="employees"
+        />
+      )}
+
+      {tab === 3 && (
+        <DataTable
+          rows={auditLogs}
+          columns={auditCols}
+          getRowId={(a) => a.id}
+          loading={auditLoading}
+          searchKeys={(a) => `${a.action} ${a.entityType} ${a.user?.fullName || ''}`}
+          searchPlaceholder="Search activity audit logs..."
+          exportTitle="Audit Logs"
+          exportFileName="mobileshop-audit-logs"
+          emptyIllustration="employees"
+        />
+      )}
 
       <Dialog open={userOpen} onClose={() => setUserOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Create Employee Login</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
-            <TextField label="Full Name" value={userForm.fullName} onChange={(e) => setUserForm({ ...userForm, fullName: e.target.value })} required />
-            <TextField label="Username" value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} required />
-            <TextField label="Password" type="password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} required />
+            <TextField
+              label="Full Name"
+              value={userForm.fullName}
+              onChange={(e) => setUserForm({ ...userForm, fullName: e.target.value })}
+              onBlur={() => setUserForm((f) => ({ ...f, fullName: collapseWhitespace(f.fullName) }))}
+              required
+            />
+            <TextField
+              label="Username"
+              value={userForm.username}
+              onChange={(e) => setUserForm({ ...userForm, username: formatUsernameInput(e.target.value) })}
+              error={Boolean(userForm.username && validateUsername(userForm.username))}
+              helperText={userForm.username ? validateUsername(userForm.username) || 'Lowercase letters, numbers, ., _, -' : 'Lowercase login ID'}
+              required
+            />
+            <TextField
+              label="Password"
+              type="password"
+              value={userForm.password}
+              onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+              error={Boolean(userForm.password && validatePassword(userForm.password, 6))}
+              helperText="Minimum 6 characters"
+              required
+            />
             <TextField select label="Role" value={userForm.roleId} onChange={(e) => setUserForm({ ...userForm, roleId: e.target.value })} required>
               {roles.map((r: any) => <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>)}
             </TextField>
-            <TextField label="Phone" value={userForm.phone} onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })} />
+            <TextField
+              label="Phone"
+              value={userForm.phone}
+              onChange={(e) => setUserForm({ ...userForm, phone: formatPhoneInput(e.target.value) })}
+              error={Boolean(userForm.phone && validatePhone(userForm.phone, false))}
+              helperText={userForm.phone ? validatePhone(userForm.phone, false) || undefined : undefined}
+            />
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setUserOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={() => createUserMutation.mutate()}>Create</Button>
+          <Button variant="contained" onClick={() => createUserMutation.mutate()} disabled={createUserMutation.isPending}>
+            {createUserMutation.isPending ? 'Creating...' : 'Create'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(resetTarget)} onClose={() => setResetTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Reset Password — {resetTarget?.fullName}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} mt={1}>
+            <Typography variant="body2" color="text.secondary">
+              Set a new sign-in password for <strong>@{resetTarget?.username}</strong>.
+            </Typography>
+            <TextField
+              label="New Password"
+              type="password"
+              value={resetPwd}
+              onChange={(e) => setResetPwd(e.target.value)}
+              error={Boolean(resetPwd && validatePassword(resetPwd, 6))}
+              helperText="Minimum 6 characters"
+              required
+              fullWidth
+            />
+            <TextField
+              label="Confirm New Password"
+              type="password"
+              value={resetConfirm}
+              onChange={(e) => setResetConfirm(e.target.value)}
+              error={Boolean(resetConfirm && resetConfirm !== resetPwd)}
+              helperText={resetConfirm && resetConfirm !== resetPwd ? 'Passwords do not match' : undefined}
+              required
+              fullWidth
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setResetTarget(null)}>Cancel</Button>
+          <Button variant="contained" onClick={() => resetUserPwdMutation.mutate()} disabled={resetUserPwdMutation.isPending}>
+            {resetUserPwdMutation.isPending ? 'Resetting...' : 'Reset Password'}
+          </Button>
         </DialogActions>
       </Dialog>
 

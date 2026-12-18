@@ -362,4 +362,44 @@ router.delete('/held-bills/:id', requirePermission(PERMISSIONS.POS_HOLD_BILL), a
   }
 });
 
+router.get('/pos/highlights', requirePermission(PERMISSIONS.POS_ACCESS), async (req, res, next) => {
+  try {
+    const branchId = req.user!.branchId;
+    const recentItems = await prisma.invoiceItem.findMany({
+      where: {
+        productId: { not: null },
+        invoice: { branchId, status: 'FINALIZED', invoiceType: { in: ['SALE', 'SERVICE'] } },
+      },
+      orderBy: { invoice: { invoiceDate: 'desc' } },
+      take: 80,
+      select: { productId: true, quantity: true },
+    });
+
+    const recentIds: string[] = [];
+    const freqMap = new Map<string, number>();
+    for (const item of recentItems) {
+      if (!item.productId) continue;
+      if (!recentIds.includes(item.productId) && recentIds.length < 8) {
+        recentIds.push(item.productId);
+      }
+      freqMap.set(item.productId, (freqMap.get(item.productId) || 0) + item.quantity);
+    }
+
+    const freqIds = Array.from(freqMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([id]) => id);
+
+    res.json({
+      success: true,
+      data: {
+        recentlySoldIds: recentIds,
+        frequentlySoldIds: freqIds,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

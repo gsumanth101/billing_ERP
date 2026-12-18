@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GSTIN_REGEX, USERNAME_REGEX, validatePhone } from './validation.js';
 
 export const REPAIR_STATUSES = [
   'DEVICE_RECEIVED',
@@ -88,22 +89,40 @@ export const INDIAN_STATES = [
 ] as const;
 
 export const loginSchema = z.object({
-  username: z.string().trim().min(2),
-  password: z.string().min(4),
+  username: z.string().trim().min(2, 'Username is required.'),
+  password: z.string().min(4, 'Password must be at least 4 characters.'),
 });
 
 export const customerSchema = z.object({
-  name: z.string().trim().min(1, 'Customer name is required'),
-  mobile: z.string().trim().min(7, 'Valid mobile number is required').max(20),
-  altMobile: z.string().trim().optional().nullable(),
-  email: z.string().trim().email().optional().or(z.literal('')).nullable(),
+  name: z.string().trim().min(1, 'Customer name is required').max(120),
+  mobile: z
+    .string()
+    .trim()
+    .refine((v) => validatePhone(v, true) === '', { message: 'Enter a valid 7-15 digit mobile number.' }),
+  altMobile: z
+    .string()
+    .trim()
+    .refine((v) => !v || validatePhone(v, false) === '', { message: 'Enter a valid 7-15 digit alternate phone number.' })
+    .optional()
+    .nullable(),
+  email: z.string().trim().email('Enter a valid email address.').optional().or(z.literal('')).nullable(),
   address: z.string().trim().optional().nullable(),
   state: z.string().trim().optional().nullable(),
-  gstin: z.string().trim().max(15).optional().nullable(),
+  gstin: z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase())
+    .refine((v) => !v || GSTIN_REGEX.test(v), { message: 'GSTIN must be 15 characters (e.g. 29ABCDE1234F1Z5).' })
+    .optional()
+    .nullable(),
   customerType: z.enum(['RETAIL', 'WHOLESALE', 'CORPORATE', 'WALK_IN']).default('RETAIL'),
-  discountPercent: z.number().min(0).max(100).default(0),
+  discountPercent: z.number().min(0, 'Discount cannot be negative.').max(100, 'Discount cannot exceed 100%.').default(0),
   notes: z.string().trim().optional().nullable(),
 });
+
+export const setupAccountFields = {
+  usernameRegex: USERNAME_REGEX,
+};
 
 export interface InvoiceTemplateConfig {
   accentColor: string;

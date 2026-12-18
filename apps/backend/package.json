@@ -1,6 +1,6 @@
 {
   "name": "@mobileshop/backend",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "main": "./dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",

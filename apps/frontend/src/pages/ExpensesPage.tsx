@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  Box,
   Button,
   Dialog,
   DialogActions,
@@ -9,12 +8,6 @@ import {
   IconButton,
   MenuItem,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TablePagination,
-  TableRow,
   TextField,
   Typography,
 } from '@mui/material';
@@ -22,10 +15,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
-import { GlassCard } from '../components/GlassCard';
 import { useToast } from '../components/ToastProvider';
 import { NumberField } from '../components/NumberField';
-import { usePagination } from '../hooks/usePagination';
+import { PageHeader } from '../components/PageHeader';
+import { DataColumn, DataTable } from '../components/DataTable';
 import { useShortcutListener } from '../utils/shortcuts';
 
 export const ExpensesPage: React.FC = () => {
@@ -33,7 +26,9 @@ export const ExpensesPage: React.FC = () => {
   const { showToast } = useToast();
   const { settings, branchId } = useAppStore();
   const currency = settings?.currencySymbol || '₹';
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
+  const [catFilter, setCatFilter] = useState('');
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
     categoryId: '',
@@ -48,26 +43,10 @@ export const ExpensesPage: React.FC = () => {
     queryFn: async () => (await apiClient.get('/expenses/categories')).data.data,
   });
 
-  const { data: expenses = [] } = useQuery({
+  const { data: expenses = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['expenses', branchId],
     queryFn: async () => (await apiClient.get('/expenses')).data.data,
   });
-
-  const pag = usePagination<any>(expenses);
-
-  useShortcutListener(
-    {
-      'new-record': () => {
-        setForm({ categoryId: categories[0]?.id || '', title: '', amount: 0, paymentMethod: 'CASH', notes: '' });
-        setOpen(true);
-      },
-      save: () => {
-        if (open) createMutation.mutate();
-      },
-      escape: () => setOpen(false),
-    },
-    [open, categories]
-  );
 
   const createMutation = useMutation({
     mutationFn: async () => (await apiClient.post('/expenses', form)).data.data,
@@ -89,67 +68,131 @@ export const ExpensesPage: React.FC = () => {
     },
   });
 
+  useShortcutListener(
+    {
+      search: () => searchRef.current?.focus(),
+      'new-record': () => {
+        setForm({ categoryId: categories[0]?.id || '', title: '', amount: 0, paymentMethod: 'CASH', notes: '' });
+        setOpen(true);
+      },
+      save: () => {
+        if (open) createMutation.mutate();
+      },
+      escape: () => setOpen(false),
+    },
+    [open, categories]
+  );
+
+  const visibleExpenses = catFilter
+    ? expenses.filter((e: any) => e.categoryId === catFilter)
+    : expenses;
+
+  const columns: DataColumn<any>[] = [
+    {
+      id: 'expenseNumber',
+      label: 'Expense #',
+      sortable: true,
+      sortValue: (e) => e.expenseNumber,
+      exportValue: (e) => e.expenseNumber,
+      render: (e) => <Typography variant="body2" fontWeight={700}>{e.expenseNumber}</Typography>,
+    },
+    {
+      id: 'date',
+      label: 'Date',
+      sortable: true,
+      sortValue: (e) => new Date(e.expenseDate).getTime(),
+      exportValue: (e) => new Date(e.expenseDate).toLocaleDateString('en-IN'),
+      render: (e) => new Date(e.expenseDate).toLocaleDateString('en-IN'),
+    },
+    {
+      id: 'category',
+      label: 'Category',
+      sortable: true,
+      sortValue: (e) => e.category?.name || '',
+      exportValue: (e) => e.category?.name || '',
+      render: (e) => e.category?.name,
+    },
+    {
+      id: 'title',
+      label: 'Description',
+      exportValue: (e) => e.title,
+      render: (e) => e.title,
+    },
+    {
+      id: 'method',
+      label: 'Method',
+      exportValue: (e) => e.paymentMethod,
+      render: (e) => e.paymentMethod,
+    },
+    {
+      id: 'amount',
+      label: 'Amount',
+      align: 'right',
+      sortable: true,
+      sortValue: (e) => Number(e.amount),
+      exportValue: (e) => Number(e.amount),
+      render: (e) => <Typography variant="body2" className="tabular-nums" fontWeight={600}>{currency}{Number(e.amount).toFixed(2)}</Typography>,
+    },
+    {
+      id: 'actions',
+      label: 'Action',
+      align: 'right',
+      render: (e) => (
+        <IconButton size="small" color="error" onClick={() => deleteMutation.mutate(e.id)}>
+          <Trash2 size={16} />
+        </IconButton>
+      ),
+    },
+  ];
+
   return (
     <Stack spacing={2.5}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Box>
-          <Typography variant="h4">Business Expenses</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Track rent, electricity, salaries, courier, and store operating expenses
-          </Typography>
-        </Box>
-        <Button
-          variant="contained"
-          startIcon={<Plus size={18} />}
-          onClick={() => {
-            setForm({ categoryId: categories[0]?.id || '', title: '', amount: 0, paymentMethod: 'CASH', notes: '' });
-            setOpen(true);
-          }}
-        >
-          Add Expense (Ctrl+N)
-        </Button>
-      </Stack>
+      <PageHeader
+        title="Business Expenses"
+        subtitle="Track shop rent, electricity, salaries, courier, and daily operating expenses"
+        actions={
+          <Button
+            variant="contained"
+            startIcon={<Plus size={18} />}
+            onClick={() => {
+              setForm({ categoryId: categories[0]?.id || '', title: '', amount: 0, paymentMethod: 'CASH', notes: '' });
+              setOpen(true);
+            }}
+          >
+            Add Expense (Ctrl+N)
+          </Button>
+        }
+      />
 
-      <GlassCard sx={{ overflowX: 'auto' }}>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Expense #</TableCell>
-              <TableCell>Date</TableCell>
-              <TableCell>Category</TableCell>
-              <TableCell>Description</TableCell>
-              <TableCell>Method</TableCell>
-              <TableCell align="right">Amount</TableCell>
-              <TableCell align="right">Action</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {pag.pagedRows.map((e: any) => (
-              <TableRow key={e.id} hover>
-                <TableCell sx={{ fontWeight: 600 }}>{e.expenseNumber}</TableCell>
-                <TableCell>{new Date(e.expenseDate).toLocaleDateString()}</TableCell>
-                <TableCell>{e.category?.name}</TableCell>
-                <TableCell>{e.title}</TableCell>
-                <TableCell>{e.paymentMethod}</TableCell>
-                <TableCell align="right" className="tabular-nums">{currency}{Number(e.amount).toFixed(2)}</TableCell>
-                <TableCell align="right">
-                  <IconButton size="small" color="error" onClick={() => deleteMutation.mutate(e.id)}>
-                    <Trash2 size={16} />
-                  </IconButton>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        <TablePagination
-          component="div"
-          count={pag.totalCount}
-          page={pag.page}
-          rowsPerPage={pag.rowsPerPage}
-          onPageChange={pag.onPageChange}
-          onRowsPerPageChange={pag.onRowsPerPageChange}
-        />
-      </GlassCard>
+      <DataTable
+        rows={visibleExpenses}
+        columns={columns}
+        getRowId={(e) => e.id}
+        loading={isLoading}
+        isError={isError}
+        onRetry={() => refetch()}
+        searchInputRef={searchRef}
+        searchPlaceholder="Search expense #, description, or category..."
+        searchKeys={(e) => `${e.expenseNumber} ${e.title} ${e.category?.name || ''} ${e.paymentMethod}`}
+        hasActiveFilter={Boolean(catFilter)}
+        onResetFilters={() => setCatFilter('')}
+        filters={
+          <TextField select size="small" label="Category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} sx={{ minWidth: 170 }}>
+            <MenuItem value="">All Categories</MenuItem>
+            {categories.map((c: any) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
+          </TextField>
+        }
+        exportTitle="Business Expenses"
+        exportFileName="mobileshop-expenses"
+        emptyIllustration="accounts"
+        emptyTitle="No expenses recorded yet"
+        emptyDescription="Track store operating costs here so Profit & Loss reports stay accurate."
+        emptyActionLabel="Add Expense"
+        onEmptyAction={() => {
+          setForm({ categoryId: categories[0]?.id || '', title: '', amount: 0, paymentMethod: 'CASH', notes: '' });
+          setOpen(true);
+        }}
+      />
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Record Business Expense</DialogTitle>

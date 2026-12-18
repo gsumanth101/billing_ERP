@@ -130,19 +130,21 @@ const AuthenticatedApp: React.FC = () => {
       case 'invoices': return <InvoicesPage mode="invoices" />;
       case 'products': return <ProductsPage />;
       case 'categories': return <CategoriesPage />;
-      case 'inventory': return <InventoryPage />;
+      case 'inventory': return <InventoryPage initialTab={0} />;
+      case 'imei': return <InventoryPage initialTab={1} />;
       case 'purchases': return <PurchasesPage />;
       case 'customers': return <CustomersPage />;
       case 'suppliers': return <SuppliersPage />;
       case 'repairs': return <RepairsPage />;
       case 'payments': return <PaymentsPage />;
       case 'expenses': return <ExpensesPage />;
-      case 'accounts': return <AccountsPage />;
+      case 'accounts': return <AccountsPage initialTab={0} />;
+      case 'cashbook': return <AccountsPage initialTab={3} />;
       case 'reports': return <ReportsPage />;
       case 'users': return <UsersPage />;
       case 'settings': return <SettingsPage />;
       case 'backups': return <BackupRestorePage />;
-      default: return <DashboardPage />;
+      default: return <DashboardPage onNavigate={handleNavigate} />;
     }
   };
 

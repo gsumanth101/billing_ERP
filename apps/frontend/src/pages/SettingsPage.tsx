@@ -29,6 +29,12 @@ import {
   EmailConfig,
   INDIAN_STATES,
   InvoiceTemplateConfig,
+  collapseWhitespace,
+  formatGstinInput,
+  formatPhoneInput,
+  validateEmail,
+  validateGstin,
+  validatePhone,
 } from '@mobileshop/shared';
 import { apiClient, resolveAssetUrl } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
@@ -37,12 +43,22 @@ import { useToast } from '../components/ToastProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { NumberField } from '../components/NumberField';
 import { InvoiceDesigner } from '../components/InvoiceDesigner';
+import { PageHeader } from '../components/PageHeader';
+import { LocalDbConnectCard } from '../components/LocalDbConnectCard';
 import { useShortcutListener } from '../utils/shortcuts';
 
 export const SettingsPage: React.FC = () => {
   const qc = useQueryClient();
   const { showToast } = useToast();
-  const { settings, setSettings, themeMode, setThemeMode } = useAppStore();
+  const {
+    settings,
+    setSettings,
+    themeMode,
+    setThemeMode,
+    preferences,
+    updatePreferences,
+    setOnboardingDismissed,
+  } = useAppStore();
 
   const [tab, setTab] = useState(0);
   const [form, setForm] = useState<any>(settings || {});
@@ -174,15 +190,6 @@ export const SettingsPage: React.FC = () => {
     onError: (err: any) => showToast(err.message, 'error'),
   });
 
-  useShortcutListener(
-    {
-      save: () => {
-        if (!saveSettingsMutation.isPending) saveSettingsMutation.mutate();
-      },
-    },
-    [saveSettingsMutation.isPending]
-  );
-
   const restoreMutation = useMutation({
     mutationFn: async (backupIdOrPath: string) =>
       (await apiClient.post('/database/restore', { backupIdOrPath })).data.data,
@@ -194,15 +201,6 @@ export const SettingsPage: React.FC = () => {
     onError: (err: any) => showToast(err.message, 'error'),
   });
 
-  useShortcutListener(
-    {
-      save: () => {
-        if (!saveSettingsMutation.isPending) saveSettingsMutation.mutate();
-      },
-    },
-    [saveSettingsMutation.isPending]
-  );
-
   const createBranchMutation = useMutation({
     mutationFn: async () => (await apiClient.post('/branches', newBranch)).data.data,
     onSuccess: () => {
@@ -212,15 +210,6 @@ export const SettingsPage: React.FC = () => {
     },
     onError: (err: any) => showToast(err.message, 'error'),
   });
-
-  useShortcutListener(
-    {
-      save: () => {
-        if (!saveSettingsMutation.isPending) saveSettingsMutation.mutate();
-      },
-    },
-    [saveSettingsMutation.isPending]
-  );
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -241,22 +230,20 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <Stack spacing={2.5}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2}>
-        <Box>
-          <Typography variant="h4">System Settings & Customizer</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Shop profile, logo, Invoice Designer, Email SMTP templates, printers, and PostgreSQL backups
-          </Typography>
-        </Box>
-        <Button
-          variant="contained"
-          startIcon={saveSettingsMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <Save size={17} />}
-          onClick={() => saveSettingsMutation.mutate()}
-          disabled={saveSettingsMutation.isPending}
-        >
-          {saveSettingsMutation.isPending ? 'Saving...' : 'Save Settings'}
-        </Button>
-      </Stack>
+      <PageHeader
+        title="System Settings & Customizer"
+        subtitle="Shop profile, logo, Invoice Designer, Email SMTP templates, printers, workspace personalization, and PostgreSQL backups"
+        actions={
+          <Button
+            variant="contained"
+            startIcon={saveSettingsMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <Save size={17} />}
+            onClick={() => saveSettingsMutation.mutate()}
+            disabled={saveSettingsMutation.isPending}
+          >
+            {saveSettingsMutation.isPending ? 'Saving...' : 'Save Settings (Ctrl+S)'}
+          </Button>
+        }
+      />
 
       <GlassCard sx={{ p: 2.5 }}>
         <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 2.5 }}>
@@ -265,18 +252,41 @@ export const SettingsPage: React.FC = () => {
           <Tab label="Email Invoice (SMTP)" />
           <Tab label="Printers, Theme & Branches" />
           <Tab label="Database, Backup & Restore" />
+          <Tab label="Personalization & Preferences" />
         </Tabs>
 
         {tab === 0 && (
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="Shop Name" value={form.shopName || ''} onChange={(e) => setForm({ ...form, shopName: e.target.value })} fullWidth />
+              <TextField
+                label="Shop Name"
+                value={form.shopName || ''}
+                onChange={(e) => setForm({ ...form, shopName: e.target.value })}
+                onBlur={() => setForm((f: any) => ({ ...f, shopName: collapseWhitespace(f.shopName || '') }))}
+                error={Boolean(form.shopName !== undefined && collapseWhitespace(form.shopName || '').length < 2)}
+                required
+                fullWidth
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="Contact Phone" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} fullWidth />
+              <TextField
+                label="Contact Phone"
+                value={form.phone || ''}
+                onChange={(e) => setForm({ ...form, phone: formatPhoneInput(e.target.value) })}
+                error={Boolean(form.phone && validatePhone(form.phone, false))}
+                helperText={form.phone ? validatePhone(form.phone, false) || undefined : undefined}
+                fullWidth
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField label="Email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} fullWidth />
+              <TextField
+                label="Email"
+                value={form.email || ''}
+                onChange={(e) => setForm({ ...form, email: e.target.value.trim() })}
+                error={Boolean(form.email && validateEmail(form.email, false))}
+                helperText={form.email ? validateEmail(form.email, false) || undefined : undefined}
+                fullWidth
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
               <TextField select label="Home State" value={form.state || 'Karnataka'} onChange={(e) => setForm({ ...form, state: e.target.value })} fullWidth>
@@ -284,10 +294,23 @@ export const SettingsPage: React.FC = () => {
               </TextField>
             </Grid>
             <Grid size={{ xs: 12 }}>
-              <TextField label="Address" value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} fullWidth />
+              <TextField
+                label="Address"
+                value={form.address || ''}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                onBlur={() => setForm((f: any) => ({ ...f, address: collapseWhitespace(f.address || '') }))}
+                fullWidth
+              />
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
-              <TextField label="GSTIN" value={form.gstin || ''} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })} fullWidth />
+              <TextField
+                label="GSTIN"
+                value={form.gstin || ''}
+                onChange={(e) => setForm({ ...form, gstin: formatGstinInput(e.target.value) })}
+                error={Boolean(form.gstin && validateGstin(form.gstin, false))}
+                helperText={form.gstin ? validateGstin(form.gstin, false) || undefined : undefined}
+                fullWidth
+              />
             </Grid>
             <Grid size={{ xs: 6, sm: 4 }}>
               <TextField select label="Default Tax Mode" value={form.defaultTaxMode || 'INCLUSIVE'} onChange={(e) => setForm({ ...form, defaultTaxMode: e.target.value })} fullWidth>
@@ -610,6 +633,8 @@ export const SettingsPage: React.FC = () => {
               </Box>
             )}
 
+            <LocalDbConnectCard />
+
             <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2}>
               <Stack direction="row" spacing={2} alignItems="center">
                 <FormControlLabel
@@ -694,6 +719,173 @@ export const SettingsPage: React.FC = () => {
                 </Button>
               </Box>
             )}
+          </Stack>
+        )}
+
+        {tab === 5 && (
+          <Stack spacing={3}>
+            <Box>
+              <Typography variant="h6" mb={0.5}>Workspace Personalization</Typography>
+              <Typography variant="body2" color="text.secondary" mb={2}>
+                Preferences are persisted locally across application restarts.
+              </Typography>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    select
+                    label="Theme Mode"
+                    value={themeMode}
+                    onChange={(e) => setThemeMode(e.target.value as 'light' | 'dark')}
+                    fullWidth
+                  >
+                    <MenuItem value="light">Light Theme</MenuItem>
+                    <MenuItem value="dark">Dark Theme</MenuItem>
+                  </TextField>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    select
+                    label="Sidebar Appearance"
+                    value={preferences.sidebarStyle}
+                    onChange={(e) => updatePreferences({ sidebarStyle: e.target.value as 'frosted' | 'solid' })}
+                    fullWidth
+                  >
+                    <MenuItem value="frosted">Frosted Glass</MenuItem>
+                    <MenuItem value="solid">Solid Crisp Panel</MenuItem>
+                  </TextField>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    select
+                    label="Table Row Density"
+                    value={preferences.tableDensity}
+                    onChange={(e) => updatePreferences({ tableDensity: e.target.value as 'comfortable' | 'compact' })}
+                    fullWidth
+                  >
+                    <MenuItem value="comfortable">Comfortable</MenuItem>
+                    <MenuItem value="compact">Compact High-Density</MenuItem>
+                  </TextField>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    select
+                    label="Default Dashboard Range"
+                    value={preferences.defaultDateRange}
+                    onChange={(e) => updatePreferences({ defaultDateRange: e.target.value as 'today' | 'week' | 'month' | 'year' })}
+                    fullWidth
+                  >
+                    <MenuItem value="today">Today</MenuItem>
+                    <MenuItem value="week">This Week</MenuItem>
+                    <MenuItem value="month">This Month</MenuItem>
+                    <MenuItem value="year">This Year</MenuItem>
+                  </TextField>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    select
+                    label="Date Format"
+                    value={preferences.dateFormat}
+                    onChange={(e) => updatePreferences({ dateFormat: e.target.value as 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD' })}
+                    fullWidth
+                  >
+                    <MenuItem value="DD/MM/YYYY">DD/MM/YYYY</MenuItem>
+                    <MenuItem value="MM/DD/YYYY">MM/DD/YYYY</MenuItem>
+                    <MenuItem value="YYYY-MM-DD">YYYY-MM-DD</MenuItem>
+                  </TextField>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    label="Currency Symbol"
+                    value={form.currencySymbol || '₹'}
+                    onChange={(e) => setForm({ ...form, currencySymbol: e.target.value })}
+                    helperText="Click Save Settings above to persist shop currency"
+                    fullWidth
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    select
+                    label="Interface Language"
+                    value={preferences.language}
+                    onChange={(e) => updatePreferences({ language: e.target.value as 'en' })}
+                    fullWidth
+                  >
+                    <MenuItem value="en">English (Default)</MenuItem>
+                  </TextField>
+                </Grid>
+              </Grid>
+            </Box>
+
+            <Divider />
+
+            <Box>
+              <Typography variant="h6" mb={1}>Dashboard Widgets</Typography>
+              <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={preferences.dashboardWidgets.showKpis}
+                      onChange={(e) => updatePreferences({ dashboardWidgets: { ...preferences.dashboardWidgets, showKpis: e.target.checked } })}
+                    />
+                  }
+                  label="KPI Metric Cards"
+                />
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={preferences.dashboardWidgets.showCharts}
+                      onChange={(e) => updatePreferences({ dashboardWidgets: { ...preferences.dashboardWidgets, showCharts: e.target.checked } })}
+                    />
+                  }
+                  label="Sales & Revenue Charts"
+                />
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={preferences.dashboardWidgets.showStockMovement}
+                      onChange={(e) => updatePreferences({ dashboardWidgets: { ...preferences.dashboardWidgets, showStockMovement: e.target.checked } })}
+                    />
+                  }
+                  label="Stock Movement Overview"
+                />
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={preferences.dashboardWidgets.showOperations}
+                      onChange={(e) => updatePreferences({ dashboardWidgets: { ...preferences.dashboardWidgets, showOperations: e.target.checked } })}
+                    />
+                  }
+                  label="Recent Invoices & Purchases"
+                />
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={preferences.dashboardWidgets.showInsights}
+                      onChange={(e) => updatePreferences({ dashboardWidgets: { ...preferences.dashboardWidgets, showInsights: e.target.checked } })}
+                    />
+                  }
+                  label="Alerts & Outstanding"
+                />
+              </Stack>
+            </Box>
+
+            <Divider />
+
+            <Box>
+              <Typography variant="h6" mb={0.5}>Getting Started Guide</Typography>
+              <Typography variant="body2" color="text.secondary" mb={1.5}>
+                Re-show the interactive shop setup checklist banner on the Dashboard.
+              </Typography>
+              <Button
+                variant="outlined"
+                onClick={() => {
+                  setOnboardingDismissed(false);
+                  showToast('Onboarding checklist restored on Dashboard.', 'success');
+                }}
+              >
+                Show Onboarding Checklist on Dashboard
+              </Button>
+            </Box>
           </Stack>
         )}
       </GlassCard>

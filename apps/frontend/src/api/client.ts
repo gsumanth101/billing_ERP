@@ -16,9 +16,21 @@ declare global {
       listPrinters: () => Promise<Array<{ name: string; isDefault: boolean }>>;
       saveDbConnectionConfig: (config: { mode: 'local' | 'remote'; remoteUrl?: string }) => Promise<{ ok: boolean; requiresRestart: boolean }>;
       getDbConnectionConfig: () => Promise<{ mode: 'local' | 'remote'; remoteUrl?: string; pgStatus: string; pgPort: number }>;
+      getDbCredentials?: () => Promise<{
+        host: string;
+        port: number;
+        database: string;
+        username: string;
+        password: string;
+        dataDir: string;
+        pgBinDir: string;
+        connectionUri: string;
+      }>;
+      openPsqlShell?: () => Promise<{ ok: boolean; message?: string }>;
       selectBackupFile: () => Promise<string | null>;
       checkForUpdates: () => Promise<{ status: string; version?: string; message?: string }>;
       toggleFullscreen?: () => Promise<boolean>;
+      createRecoveryFile?: () => Promise<{ txtPath: string; expiresAt: number }>;
     };
   }
 }

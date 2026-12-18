@@ -26,6 +26,7 @@ uploads/
 backups/
 *.log
 *.sql
+!apps/backend/prisma/migrations/**/*.sql
 *.dump
 
 # Environment & local secrets
